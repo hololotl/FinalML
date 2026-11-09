@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -402,8 +403,8 @@ def segment_start_hours(restaurant_segment):
     ]
 
 
-def load_predictions(path):
-    pred_df = pd.read_csv(path)
+def prepare_predictions(pred_df):
+    pred_df = pred_df.copy()
     pred_df[LOCATION_COLUMN] = pred_df[LOCATION_COLUMN].astype(str)
     pred_df["segment_datetime"] = pd.to_datetime(
         pred_df["segment_datetime"],
@@ -417,6 +418,10 @@ def load_predictions(path):
         unit="h",
     )
     return pred_df
+
+
+def load_predictions(path):
+    return prepare_predictions(pd.read_csv(path))
 
 
 def aggregate_predictions_to_planning_locations(pred_df, grouping):
@@ -2199,13 +2204,28 @@ def build_simple_slot_comparison(backtest_df):
     )
 
 
-def main():
-    partner_grouping = load_partner_grouping()
+@dataclass
+class CourierRunResult:
+    forecast: pd.DataFrame
+    actual_slots: pd.DataFrame
+    partner_order_audit: pd.DataFrame
+    output_dir: Path
+    debug_frames: dict[str, pd.DataFrame] = field(default_factory=dict)
+
+
+def run_courier_forecast(
+    predictions=None, *, output_dir=None, predictions_path=None, delivery_duration_path=None,
+    source_engine=None, partner_mapping_path=None,
+):
+    """Calculate couriers from a DataFrame or legacy CSV, writing debug outputs."""
+    output_dir = Path(OUTPUT_DIR if output_dir is None else output_dir)
+    predictions_path = Path(PREDICTIONS_PATH if predictions_path is None else predictions_path)
+    partner_grouping = load_partner_grouping() if partner_mapping_path is None else load_partner_grouping(partner_mapping_path)
     location_to_group = partner_grouping.location_to_planning
     group_to_members = partner_grouping.planning_to_members
-    pred_df = load_predictions(PREDICTIONS_PATH)
+    pred_df = load_predictions(predictions_path) if predictions is None else prepare_predictions(predictions)
     if pred_df.empty:
-        raise RuntimeError(f"No prediction rows found in {PREDICTIONS_PATH}")
+        raise RuntimeError("No order prediction rows supplied to courier forecast")
     pred_df, partner_order_audit_df = aggregate_predictions_to_planning_locations(
         pred_df,
         partner_grouping,
@@ -2222,7 +2242,7 @@ def main():
         history_finish,
     )
 
-    engine = build_engine()
+    engine = build_engine() if source_engine is None else source_engine
     transport_by_location = load_location_transport(engine)
     order_df = load_order_vehicle_history(engine, history_start_ms, history_finish_ms)
     order_df = prepare_order_history(order_df, location_to_group, location_segment_map)
@@ -2252,7 +2272,9 @@ def main():
         cycle_segment,
         cycle_time_segment,
         cycle_global,
-    ) = load_cycle_time_tables()
+    ) = load_cycle_time_tables(
+        DELIVERY_DURATION_PATH if delivery_duration_path is None else Path(delivery_duration_path)
+    )
 
     forecast_df = build_courier_forecast(
         pred_df,
@@ -2314,92 +2336,43 @@ def main():
         cycle_impact_df,
     )
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    forecast_df.to_csv(OUTPUT_DIR / "courier_forecast.csv", index=False)
-    schedule_suppression_audit_df.to_csv(
-        OUTPUT_DIR / "schedule_suppression_audit.csv",
-        index=False,
-    )
-    summary_df.to_csv(OUTPUT_DIR / "courier_forecast_summary.csv", index=False)
-    cycle_impact_df.to_csv(
-        OUTPUT_DIR / "cycle_time_impact_audit.csv",
-        index=False,
-    )
-    cycle_impact_summary_df.to_csv(
-        OUTPUT_DIR / "cycle_time_impact_summary.csv",
-        index=False,
-    )
-    capacity_model_comparison_df.to_csv(
-        OUTPUT_DIR / "capacity_model_backtest_comparison.csv",
-        index=False,
-    )
-    location_share.to_csv(OUTPUT_DIR / "vehicle_share_by_location.csv", index=False)
-    segment_share.to_csv(OUTPUT_DIR / "vehicle_share_by_segment.csv", index=False)
-    location_productivity.to_csv(
-        OUTPUT_DIR / "courier_productivity_by_location.csv",
-        index=False,
-    )
-    segment_productivity.to_csv(
-        OUTPUT_DIR / "courier_productivity_by_segment.csv",
-        index=False,
-    )
-    time_productivity.to_csv(
-        OUTPUT_DIR / "courier_productivity_by_time_segment.csv",
-        index=False,
-    )
-    courier_equiv.to_csv(OUTPUT_DIR / "courier_equivalent_capacity.csv", index=False)
-    for name, table in {
-        "location": cycle_location,
-        "segment": cycle_segment,
-        "time_segment": cycle_time_segment,
-        "global": cycle_global,
-    }.items():
-        table.to_csv(
-            OUTPUT_DIR / f"courier_cycle_time_capacity_{name}.csv",
-            index=False,
-        )
-    history_segment_grid.to_csv(OUTPUT_DIR / "historical_segment_grid.csv", index=False)
-    actual_slot_df.to_csv(OUTPUT_DIR / "actual_slots_by_window.csv", index=False)
-    backtest_df.to_csv(OUTPUT_DIR / "courier_slot_backtest.csv", index=False)
-    simple_slot_comparison_df.to_csv(
-        OUTPUT_DIR / "courier_slot_comparison_simple.csv",
-        index=False,
-    )
-    slot_metrics_df.to_csv(OUTPUT_DIR / "courier_slot_metrics.csv", index=False)
-    slot_metrics_by_segment_df.to_csv(
-        OUTPUT_DIR / "courier_slot_metrics_by_segment.csv",
-        index=False,
-    )
-    slot_metrics_by_segment_time_df.to_csv(
-        OUTPUT_DIR / "courier_slot_metrics_by_segment_time.csv",
-        index=False,
-    )
-    slot_metrics_by_location_df.to_csv(
-        OUTPUT_DIR / "courier_slot_metrics_by_location.csv",
-        index=False,
-    )
-    partner_order_audit_df.to_csv(
-        OUTPUT_DIR / "partner_grouping_order_audit.csv",
-        index=False,
-    )
-    build_grouping_config_audit(partner_grouping).to_csv(
-        OUTPUT_DIR / "partner_grouping_config_audit.csv",
-        index=False,
-    )
-    pd.DataFrame(
-        [
-            {
-                "planning_location_id": planning_id,
-                "member_location_ids": ",".join(members),
-            }
+    debug_frames = {
+        "courier_forecast": forecast_df,
+        "schedule_suppression_audit": schedule_suppression_audit_df,
+        "courier_forecast_summary": summary_df,
+        "cycle_time_impact_audit": cycle_impact_df,
+        "cycle_time_impact_summary": cycle_impact_summary_df,
+        "capacity_model_backtest_comparison": capacity_model_comparison_df,
+        "vehicle_share_by_location": location_share,
+        "vehicle_share_by_segment": segment_share,
+        "courier_productivity_by_location": location_productivity,
+        "courier_productivity_by_segment": segment_productivity,
+        "courier_productivity_by_time_segment": time_productivity,
+        "courier_equivalent_capacity": courier_equiv,
+        "courier_cycle_time_capacity_location": cycle_location,
+        "courier_cycle_time_capacity_segment": cycle_segment,
+        "courier_cycle_time_capacity_time_segment": cycle_time_segment,
+        "courier_cycle_time_capacity_global": cycle_global,
+        "historical_segment_grid": history_segment_grid,
+        "actual_slots_by_window": actual_slot_df,
+        "courier_slot_backtest": backtest_df,
+        "courier_slot_comparison_simple": simple_slot_comparison_df,
+        "courier_slot_metrics": slot_metrics_df,
+        "courier_slot_metrics_by_segment": slot_metrics_by_segment_df,
+        "courier_slot_metrics_by_segment_time": slot_metrics_by_segment_time_df,
+        "courier_slot_metrics_by_location": slot_metrics_by_location_df,
+        "partner_grouping_order_audit": partner_order_audit_df,
+        "partner_grouping_config_audit": build_grouping_config_audit(partner_grouping),
+        "planning_location_groups": pd.DataFrame([
+            {"planning_location_id": planning_id, "member_location_ids": ",".join(members)}
             for planning_id, members in sorted(group_to_members.items())
-        ]
-    ).to_csv(
-        OUTPUT_DIR / "planning_location_groups.csv",
-        index=False,
-    )
+        ]),
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for name, frame in debug_frames.items():
+        frame.to_csv(output_dir / f"{name}.csv", index=False)
 
-    print(f"Saved courier forecast to: {OUTPUT_DIR}")
+    print(f"Saved courier forecast to: {output_dir}")
     print(summary_df.to_string(index=False))
     print("\nSlot backtest:")
     print(slot_metrics_df.to_string(index=False))
@@ -2412,6 +2385,12 @@ def main():
             BIKE: DEFAULT_BIKE_ORDERS_PER_SLOT_PER_HOUR,
         },
     )
+
+    return CourierRunResult(forecast_df, actual_slot_df, partner_order_audit_df, output_dir, debug_frames)
+
+
+def main():
+    return run_courier_forecast()
 
 
 if __name__ == "__main__":

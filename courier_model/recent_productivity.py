@@ -40,9 +40,9 @@ SLOT_CEIL_TOLERANCE = float(os.getenv("SLOT_CEIL_TOLERANCE", "0.7"))
 MIN_COURIER_HOURS = float(os.getenv("PRODUCTIVITY_MIN_COURIER_HOURS", "4"))
 
 
-def load_recent_orders_by_hour(forecast_start, location_to_planning):
+def load_recent_orders_by_hour(forecast_start, location_to_planning, *, source_engine=None):
     start, finish = sc.lookback_window(forecast_start, PRODUCTIVITY_LOOKBACK_DAYS)
-    engine = cm.build_engine()
+    engine = cm.build_engine() if source_engine is None else source_engine
     orders = cm.load_order_vehicle_history(
         engine,
         cm.datetime_to_ms(start),

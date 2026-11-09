@@ -141,9 +141,9 @@ def schedule_hour_counts(schedule_df, start, finish, min_overlap=None):
     )
 
 
-def load_recent_staffing_counts(forecast_start, location_to_planning, lookback_days=None):
+def load_recent_staffing_counts(forecast_start, location_to_planning, lookback_days=None, *, source_engine=None):
     start, finish = lookback_window(forecast_start, lookback_days)
-    engine = cm.build_engine()
+    engine = cm.build_engine() if source_engine is None else source_engine
     schedule_df = cm.load_schedule_history(
         engine,
         cm.datetime_to_ms(start),

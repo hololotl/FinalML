@@ -6,7 +6,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-import main as wm
+if __package__:
+    from . import main as wm
+else:
+    import main as wm
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -229,11 +232,15 @@ def add_time_segment_fast(df, location_segment_map, location_to_group):
     return result
 
 
-def build_feature_frame_until_forecast(forecast_start, forecast_finish):
+def build_feature_frame_until_forecast(
+    forecast_start, forecast_finish, *, source_engine=None,
+    partner_mapping_path=None, orders_limit=None,
+):
     log_step("Creating DB engine")
-    engine = wm.build_engine()
-    log_step(f"Loading orders with limit={FORECAST_ORDERS_LIMIT:,}")
-    orders_df = wm.load_orders(engine, limit=FORECAST_ORDERS_LIMIT)
+    engine = wm.build_engine() if source_engine is None else source_engine
+    orders_limit = FORECAST_ORDERS_LIMIT if orders_limit is None else orders_limit
+    log_step(f"Loading orders with limit={orders_limit:,}")
+    orders_df = wm.load_orders(engine, limit=orders_limit)
     log_step("Loaded orders", orders_df)
     log_step("Loading work hours")
     work_hours_df = wm.load_work_hours_df(engine)
@@ -245,8 +252,17 @@ def build_feature_frame_until_forecast(forecast_start, forecast_finish):
     log_step("Prepared and filtered orders", orders_df)
 
     log_step("Building location groups and segments")
-    location_to_group, _ = wm.build_merged_location_groups()
+    if partner_mapping_path is None:
+        location_to_group, _ = wm.build_merged_location_groups()
+    else:
+        grouping = wm.load_partner_grouping(partner_mapping_path)
+        location_to_group = grouping.location_to_planning
     grouped_orders_df = wm.apply_location_grouping(orders_df, location_to_group)
+    active_locations = wm.active_planning_locations(grouped_orders_df, forecast_start)
+    log_step(
+        f"30-day activity: {len(active_locations)} active planning locations; "
+        f"{grouped_orders_df[wm.LOCATION_COLUMN].nunique() - len(active_locations)} skipped"
+    )
     location_segments = wm.build_location_segments(grouped_orders_df)
     log_step("Built location segments", location_segments)
     location_segment_map = dict(
@@ -305,20 +321,29 @@ def build_feature_frame_until_forecast(forecast_start, forecast_finish):
     log_step("Adding location stats from historical rows", historical_feature_df)
     feature_df = wm.add_location_stats(historical_feature_df, feature_df)
     log_step("Added location stats", feature_df)
-    return feature_df
+    # Keep the segmentation/statistics population unchanged; filter prediction
+    # eligibility only after features have been built from historical orders.
+    return feature_df[feature_df[wm.LOCATION_COLUMN].astype(str).isin(active_locations)].copy()
 
 
-def main():
-    forecast_start = parse_moscow_datetime(FORECAST_START)
-    forecast_finish = parse_moscow_datetime(FORECAST_FINISH)
+def run_forecast(
+    forecast_start=None, forecast_finish=None, *, output_path=None, artifact_path=None,
+    source_engine=None, partner_mapping_path=None, orders_limit=None,
+):
+    """Generate orders, keep the debug CSV and return its rows in memory."""
+    forecast_start = parse_moscow_datetime(FORECAST_START if forecast_start is None else forecast_start)
+    forecast_finish = parse_moscow_datetime(FORECAST_FINISH if forecast_finish is None else forecast_finish)
+    output_path = Path(OUTPUT_PATH if output_path is None else output_path)
     log_step(f"Forecast range: {forecast_start} -> {forecast_finish} (finish exclusive)")
     if forecast_finish <= forecast_start:
         raise ValueError("FORECAST_FINISH must be greater than FORECAST_START")
 
-    artifact = load_model_artifact(MODEL_ARTIFACT_PATH)
+    artifact = load_model_artifact(MODEL_ARTIFACT_PATH if artifact_path is None else artifact_path)
     feature_df = build_feature_frame_until_forecast(
         forecast_start,
         forecast_finish,
+        source_engine=source_engine, partner_mapping_path=partner_mapping_path,
+        orders_limit=orders_limit,
     )
     target_df = feature_df[
         (feature_df["segment_datetime"] >= forecast_start)
@@ -326,7 +351,14 @@ def main():
     ].copy()
     log_step("Selected future target rows", target_df)
     if target_df.empty:
-        raise RuntimeError("No future feature rows were generated.")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        empty_forecast = pd.DataFrame(columns=[
+            wm.LOCATION_COLUMN, "segment_datetime", "segment", "time_segment",
+            "orders_count", "prediction", "error", "abs_error",
+        ])
+        empty_forecast.to_csv(output_path, index=False)
+        log_step(f"No eligible forecast rows; saved empty forecast to: {output_path}")
+        return empty_forecast
 
     cfg = artifact["config"]
     log_step("Running CatBoost predictions")
@@ -354,15 +386,21 @@ def main():
         "error",
         "abs_error",
     ]
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    forecast_df[output_columns].to_csv(OUTPUT_PATH, index=False)
-    print(f"Saved future order forecast to: {OUTPUT_PATH}")
+    forecast_df = forecast_df[output_columns].copy()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    forecast_df.to_csv(output_path, index=False)
+    print(f"Saved future order forecast to: {output_path}")
     print(
         forecast_df.groupby(["segment", "time_segment"])["prediction"]
         .agg(["size", "sum", "mean"])
         .reset_index()
         .to_string(index=False)
     )
+    return forecast_df
+
+
+def main():
+    return run_forecast()
 
 
 if __name__ == "__main__":

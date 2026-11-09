@@ -156,8 +156,8 @@ def export_business_shift_plan_simple(df):
     return df.rename(columns=BUSINESS_SHIFT_PLAN_SIMPLE_RU_COLUMNS)
 
 
-def load_forecast(path):
-    df = pd.read_csv(path)
+def prepare_forecast(df):
+    df = df.copy()
     df["location_id"] = df["location_id"].astype(str)
     df["segment_datetime"] = pd.to_datetime(
         df["segment_datetime"],
@@ -165,6 +165,10 @@ def load_forecast(path):
     )
     df = df.dropna(subset=["segment_datetime"])
     return df
+
+
+def load_forecast(path):
+    return prepare_forecast(pd.read_csv(path))
 
 
 def load_partner_grouping_order_audit(forecast_path):
@@ -184,8 +188,8 @@ def load_partner_grouping_order_audit(forecast_path):
     return pd.read_csv(audit_path)
 
 
-def load_locations_metadata():
-    engine = cm.build_engine()
+def load_locations_metadata(source_engine=None):
+    engine = cm.build_engine() if source_engine is None else source_engine
     locations_df = pd.read_sql_query(
         text(
             "SELECT id AS location_id, name AS location_name, "
@@ -207,8 +211,8 @@ def build_location_transport_lookup(locations_df):
     }
 
 
-def load_work_hours():
-    engine = cm.build_engine()
+def load_work_hours(source_engine=None):
+    engine = cm.build_engine() if source_engine is None else source_engine
     work_hours_df = pd.read_sql_query(
         text(
             "SELECT location_id, weekday, working, start_hour, start_minutes, "
@@ -693,6 +697,7 @@ def load_courier_presence_by_hour(
     location_to_planning,
     lookback_days=None,
     min_hour_overlap=None,
+    source_engine=None,
 ):
     """Share of same-weekday dates on which couriers were scheduled in each hour.
 
@@ -714,7 +719,7 @@ def load_courier_presence_by_hour(
     finish = finish.tz_convert("Europe/Moscow").normalize()
     start = finish - pd.Timedelta(days=lookback_days)
 
-    engine = cm.build_engine()
+    engine = cm.build_engine() if source_engine is None else source_engine
     schedule_df = cm.load_schedule_history(
         engine,
         cm.datetime_to_ms(start),
@@ -1452,6 +1457,7 @@ def build_single_courier_open_shifts(
     hourly_orders,
     hourly_earnings,
     open_intervals,
+    *, minimize_overcoverage=None,
 ):
     rows = []
     candidate_intervals = open_intervals or [(0.0, 24.0)]
@@ -1460,7 +1466,7 @@ def build_single_courier_open_shifts(
         finish_bound = int(np.floor(interval_finish))
         if finish_bound <= start_bound:
             continue
-        if MINIMIZE_SHIFT_OVERCOVERAGE:
+        if (MINIMIZE_SHIFT_OVERCOVERAGE if minimize_overcoverage is None else minimize_overcoverage):
             interval_active = np.where(demand[start_bound:finish_bound] > 0)[0]
             if len(interval_active) == 0:
                 continue
@@ -1519,7 +1525,7 @@ def build_single_courier_open_shifts(
     return rows
 
 
-def choose_shift_template(residual, open_intervals, hourly_income=None):
+def choose_shift_template(residual, open_intervals, hourly_income=None, *, minimize_overcoverage=None):
     candidates = []
     for template_name, start_hour, duration_hours in SHIFT_TEMPLATES:
         if duration_hours > MAX_SHIFT_HOURS:
@@ -1550,7 +1556,7 @@ def choose_shift_template(residual, open_intervals, hourly_income=None):
     if not candidates:
         return None
     target_earnings = float(np.median([candidate[2] for candidate in candidates]))
-    if MINIMIZE_SHIFT_OVERCOVERAGE:
+    if (MINIMIZE_SHIFT_OVERCOVERAGE if minimize_overcoverage is None else minimize_overcoverage):
         score = lambda candidate: (
             candidate[0] - SHIFT_OVERCOVERAGE_PENALTY * candidate[1],
             -candidate[1],
@@ -1683,6 +1689,7 @@ def build_shift_plan_for_group(
     vehicle_type,
     group,
     open_intervals,
+    *, minimize_overcoverage=None,
 ):
     residual, hourly_orders, hourly_earnings = build_hour_arrays(group)
     for hour in range(24):
@@ -1701,6 +1708,7 @@ def build_shift_plan_for_group(
             hourly_orders,
             hourly_earnings,
             open_intervals,
+            minimize_overcoverage=minimize_overcoverage,
         )
 
     if BUSINESS_SHIFT_BUILD_MODE == "demand_layers":
@@ -1713,6 +1721,7 @@ def build_shift_plan_for_group(
             hourly_orders,
             hourly_earnings,
             open_intervals,
+            minimize_overcoverage=minimize_overcoverage,
         )
 
     rows = []
@@ -1723,6 +1732,7 @@ def build_shift_plan_for_group(
             residual,
             open_intervals,
             hourly_income,
+            minimize_overcoverage=minimize_overcoverage,
         )
         if chosen is None:
             chosen = choose_fallback_shift(
@@ -1890,6 +1900,7 @@ def _build_layer_rows_for_interval(
     hourly_earnings,
     open_interval,
     open_intervals_display,
+    *, minimize_overcoverage=None,
 ):
     interval_start, interval_finish = open_interval
     start_bound = int(np.ceil(interval_start))
@@ -1912,7 +1923,7 @@ def _build_layer_rows_for_interval(
                 layer,
             )
             if layer == 1:
-                if MINIMIZE_SHIFT_OVERCOVERAGE:
+                if (MINIMIZE_SHIFT_OVERCOVERAGE if minimize_overcoverage is None else minimize_overcoverage):
                     active_positions = np.where(layer_mask)[0]
                     shift_start = start_bound + int(active_positions.min())
                     shift_finish = start_bound + int(active_positions.max()) + 1
@@ -1934,6 +1945,7 @@ def _build_layer_rows_for_interval(
                     residual,
                     [open_interval],
                     layer_income,
+                    minimize_overcoverage=minimize_overcoverage,
                 )
                 if chosen is None:
                     chosen = choose_fallback_shift(
@@ -2109,6 +2121,7 @@ def build_layered_shift_plan_for_group(
     hourly_orders,
     hourly_earnings,
     open_intervals,
+    *, minimize_overcoverage=None,
 ):
     rows = []
     candidate_intervals = open_intervals or [(0.0, 24.0)]
@@ -2124,6 +2137,7 @@ def build_layered_shift_plan_for_group(
                 hourly_earnings,
                 open_interval,
                 candidate_intervals,
+                minimize_overcoverage=minimize_overcoverage,
             )
         )
     if BUSINESS_LAYER_USE_TEMPLATES and BUSINESS_LAYER_FILL_GAPS:
@@ -2146,6 +2160,7 @@ def build_business_shift_plan(
     work_interval_lookup,
     group_to_members,
     exact_interval_lookup=None,
+    *, minimize_overcoverage=None,
 ):
     """Build shifts on whole-hour windows (``work_interval_lookup``).
 
@@ -2172,6 +2187,7 @@ def build_business_shift_plan(
                 work_interval_lookup,
                 group_to_members,
             ),
+            minimize_overcoverage=minimize_overcoverage,
         )
         if exact_interval_lookup is not None:
             group_rows = clip_shift_rows_to_exact_window(
@@ -2541,11 +2557,14 @@ def _plan_hours_by_vehicle(shift_plan):
     }
 
 
-def load_actual_courier_hours(forecast_path):
-    path = Path(forecast_path).parent / "actual_slots_by_window.csv"
-    if not path.exists():
-        return {cm.AUTO: 0.0, cm.BIKE: 0.0}
-    actual = pd.read_csv(path)
+def load_actual_courier_hours(forecast_path, actual_slots=None):
+    if actual_slots is None:
+        path = Path(forecast_path).parent / "actual_slots_by_window.csv"
+        if not path.exists():
+            return {cm.AUTO: 0.0, cm.BIKE: 0.0}
+        actual = pd.read_csv(path)
+    else:
+        actual = actual_slots.copy()
     if actual.empty or "shift_overlap_hours" not in actual.columns:
         return {cm.AUTO: 0.0, cm.BIKE: 0.0}
     actual["shift_overlap_hours"] = pd.to_numeric(
@@ -2913,10 +2932,11 @@ def save_business_group_reports(reports, output_dir):
                 group_df.to_csv(group_dir / f"{name}.csv", index=False)
 
 
-def apply_recent_staffing_corridor(hourly_df, forecast_start, location_to_planning):
+def apply_recent_staffing_corridor(hourly_df, forecast_start, location_to_planning, *, source_engine=None):
     counts, lookback_dates = sc.load_recent_staffing_counts(
         forecast_start,
         location_to_planning,
+        source_engine=source_engine,
     )
     corridor_table = sc.build_staffing_corridor(counts, lookback_dates)
     trend = None
@@ -2930,7 +2950,7 @@ def apply_recent_staffing_corridor(hourly_df, forecast_start, location_to_planni
             .drop_duplicates(["location_id", "hour"])
         )
         orders_hourly = rp.load_recent_orders_by_hour(
-            forecast_start, location_to_planning
+            forecast_start, location_to_planning, source_engine=source_engine
         )
         recent = sc.recent_daily_orders(orders_hourly, hour_segments, lookback_dates)
         trend = sc.build_trend_ratio(hourly_df, recent)
@@ -2938,11 +2958,12 @@ def apply_recent_staffing_corridor(hourly_df, forecast_start, location_to_planni
     return hourly_df, corridor_table, audit
 
 
-def apply_recent_hour_staffing_gate(hourly_df, forecast_start, location_to_planning):
+def apply_recent_hour_staffing_gate(hourly_df, forecast_start, location_to_planning, *, source_engine=None):
     counts, _ = sc.load_recent_staffing_counts(
         forecast_start,
         location_to_planning,
         lookback_days=sc.RECENT_HOUR_STAFFING_LOOKBACK_DAYS,
+        source_engine=source_engine,
     )
     active_hours, locations_with_history = sc.build_recent_active_hours(counts)
     hourly_df, audit = sc.apply_recent_hour_staffing_gate(
@@ -2957,10 +2978,10 @@ def apply_feedback_closing_hour_clamp(hourly_df):
     return sc.apply_feedback_closing_hour_clamp(hourly_df)
 
 
-def apply_recent_productivity_slots(hourly_df, forecast_start, location_to_planning):
+def apply_recent_productivity_slots(hourly_df, forecast_start, location_to_planning, *, source_engine=None):
     start, finish = sc.lookback_window(forecast_start, rp.PRODUCTIVITY_LOOKBACK_DAYS)
-    orders_hourly = rp.load_recent_orders_by_hour(forecast_start, location_to_planning)
-    engine = cm.build_engine()
+    orders_hourly = rp.load_recent_orders_by_hour(forecast_start, location_to_planning, source_engine=source_engine)
+    engine = cm.build_engine() if source_engine is None else source_engine
     schedule_df = cm.prepare_schedule_history(
         cm.load_schedule_history(
             engine, cm.datetime_to_ms(start), cm.datetime_to_ms(finish)
@@ -2983,12 +3004,19 @@ def apply_recent_productivity_slots(hourly_df, forecast_start, location_to_plann
     return hourly_df, table, audit
 
 
-def main():
-    global MINIMIZE_SHIFT_OVERCOVERAGE
-
-    forecast_df = load_forecast(FORECAST_PATH)
-    locations_df = load_locations_metadata()
-    partner_grouping = load_partner_grouping()
+def run_business_reports(
+    forecast_df=None, *, output_dir=None, forecast_path=None,
+    partner_order_audit=None, actual_slots=None, use_actual_holdout=None,
+    source_engine=None, partner_mapping_path=None, payment_report_path=None,
+    delivery_hourly_path=None,
+):
+    """Build shifts/reports from in-memory courier results or the legacy CSV."""
+    output_dir = Path(OUTPUT_DIR if output_dir is None else output_dir)
+    forecast_path = Path(FORECAST_PATH if forecast_path is None else forecast_path)
+    use_actual_holdout = USE_ACTUAL_HOLDOUT_IN_GATE if use_actual_holdout is None else use_actual_holdout
+    forecast_df = load_forecast(forecast_path) if forecast_df is None else prepare_forecast(forecast_df)
+    locations_df = load_locations_metadata(source_engine)
+    partner_grouping = load_partner_grouping() if partner_mapping_path is None else load_partner_grouping(partner_mapping_path)
     group_to_members = partner_grouping.planning_to_members
     partner_map = partner_grouping.mapping_df
     forecast_location_ids = set(forecast_df["location_id"].astype(str))
@@ -3009,7 +3037,10 @@ def main():
             "Forecast still contains absorb partners. Group predictions before "
             f"slot calculation: {ungrouped_sources[:10]}"
         )
-    absorb_audit = load_partner_grouping_order_audit(FORECAST_PATH)
+    absorb_audit = (
+        load_partner_grouping_order_audit(forecast_path)
+        if partner_order_audit is None else partner_order_audit.copy()
+    )
     transport_by_location = build_location_transport_lookup(locations_df)
     forecast_df = cm.enforce_transport_on_forecast(
         forecast_df,
@@ -3026,7 +3057,7 @@ def main():
                 str(row.kfm_donor_name) or str(row.kfm_donor_id),
             )
     business_group_map = build_business_group_map(forecast_df, locations_df)
-    work_hours_df = load_work_hours()
+    work_hours_df = load_work_hours(source_engine)
     declared_interval_lookup = build_work_interval_lookup(work_hours_df)
     exact_interval_lookup = declared_interval_lookup
     window_extension_audit = pd.DataFrame()
@@ -3034,6 +3065,7 @@ def main():
         courier_presence = load_courier_presence_by_hour(
             forecast_df["segment_datetime"].min(),
             partner_grouping.location_to_planning,
+            source_engine=source_engine,
         )
         exact_interval_lookup, window_extension_audit = (
             extend_work_interval_lookup_with_courier_presence(
@@ -3050,7 +3082,7 @@ def main():
         group_to_members,
     )
     payment_rows, payment_metadata = load_orders_payment_report(
-        PAYMENT_REPORT_PATH
+        PAYMENT_REPORT_PATH if payment_report_path is None else payment_report_path
     )
     payment_rates = aggregate_payment_rates(
         payment_rows,
@@ -3061,7 +3093,9 @@ def main():
         payment_metadata,
         forecast_df["segment_datetime"].min(),
     )
-    delivery_p70_rates = load_delivery_p70_rates()
+    delivery_p70_rates = load_delivery_p70_rates(
+        DELIVERY_DURATION_HOURLY_PATH if delivery_hourly_path is None else Path(delivery_hourly_path)
+    )
     hourly_df = expand_to_hourly_demand(
         forecast_df,
         payment_rates,
@@ -3075,6 +3109,7 @@ def main():
                 hourly_df,
                 forecast_df["segment_datetime"].min(),
                 partner_grouping.location_to_planning,
+                source_engine=source_engine,
             )
         )
     corridor_table = pd.DataFrame()
@@ -3084,6 +3119,7 @@ def main():
             hourly_df,
             forecast_df["segment_datetime"].min(),
             partner_grouping.location_to_planning,
+            source_engine=source_engine,
         )
     hour_staffing_gate_audit = pd.DataFrame()
     if sc.RECENT_HOUR_STAFFING_GATE:
@@ -3091,6 +3127,7 @@ def main():
             hourly_df,
             forecast_df["segment_datetime"].min(),
             partner_grouping.location_to_planning,
+            source_engine=source_engine,
         )
     feedback_closing_audit = pd.DataFrame()
     if sc.FEEDBACK_CLOSING_HOUR_CLAMP:
@@ -3128,20 +3165,16 @@ def main():
             payment_rates,
             delivery_p70_rates,
         )
-        previous_minimize = MINIMIZE_SHIFT_OVERCOVERAGE
-        MINIMIZE_SHIFT_OVERCOVERAGE = False
-        try:
-            baseline_shift_plan = build_business_shift_plan(
-                baseline_hourly,
-                work_interval_lookup,
-                group_to_members,
-                exact_interval_lookup,
-            )
-        finally:
-            MINIMIZE_SHIFT_OVERCOVERAGE = previous_minimize
+        baseline_shift_plan = build_business_shift_plan(
+            baseline_hourly,
+            work_interval_lookup,
+            group_to_members,
+            exact_interval_lookup,
+            minimize_overcoverage=False,
+        )
 
-    if USE_ACTUAL_HOLDOUT_IN_GATE:
-        actual_hours = load_actual_courier_hours(FORECAST_PATH)
+    if use_actual_holdout:
+        actual_hours = load_actual_courier_hours(forecast_path, actual_slots)
     else:
         # Mirrors production: a future week has no actuals, so the gate relies
         # only on validation constraints.
@@ -3210,10 +3243,10 @@ def main():
             group_to_members,
         )
     )
-    save_reports(reports, OUTPUT_DIR)
-    save_business_group_reports(reports, OUTPUT_DIR)
+    save_reports(reports, output_dir)
+    save_business_group_reports(reports, output_dir)
 
-    print(f"Saved business reports to: {OUTPUT_DIR}")
+    print(f"Saved business reports to: {output_dir}")
     print(reports["weekly_business_summary"].to_string(index=False))
     print("\nPartner absorb summary:")
     if reports["partner_absorb_summary"].empty:
@@ -3222,6 +3255,11 @@ def main():
         print(reports["partner_absorb_summary"].to_string(index=False))
     print("\nDaily summary:")
     print(reports["daily_business_summary"].to_string(index=False))
+    return reports
+
+
+def main():
+    return run_business_reports()
 
 
 if __name__ == "__main__":
