@@ -153,16 +153,26 @@ def load_work_hours_df(engine):
     work_hours_df["location_id"] = work_hours_df["location_id"].astype(str)
     return work_hours_df
 
-def load_orders(engine, limit=None):
+def load_orders(engine, limit=None, *, start_ms=None, finish_ms=None):
     query = [
         f"SELECT {LOCATION_COLUMN}, {TIMESTAMP_COLUMN} FROM {TABLE_NAME}",
     ]
+    filters = []
+    params = {}
+    if start_ms is not None:
+        filters.append(f"{TIMESTAMP_COLUMN} >= :start_ms")
+        params["start_ms"] = start_ms
+    if finish_ms is not None:
+        filters.append(f"{TIMESTAMP_COLUMN} < :finish_ms")
+        params["finish_ms"] = finish_ms
+    if filters:
+        query.append("WHERE " + " AND ".join(filters))
     query.append(f"ORDER BY {TIMESTAMP_COLUMN} DESC")
     if limit:
         query.append(f"LIMIT {int(limit)}")
 
     sql = " ".join(query)
-    return pd.read_sql_query(text(sql), engine)
+    return pd.read_sql_query(text(sql), engine, params=params)
 
 def load_locations(engine):
     sql = "SELECT id AS location_id, name FROM locations"

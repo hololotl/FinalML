@@ -2932,7 +2932,9 @@ def save_business_group_reports(reports, output_dir):
                 group_df.to_csv(group_dir / f"{name}.csv", index=False)
 
 
-def apply_recent_staffing_corridor(hourly_df, forecast_start, location_to_planning, *, source_engine=None):
+def apply_recent_staffing_corridor(
+    hourly_df, forecast_start, location_to_planning, *, source_engine=None, order_history_loader=None,
+):
     counts, lookback_dates = sc.load_recent_staffing_counts(
         forecast_start,
         location_to_planning,
@@ -2950,7 +2952,8 @@ def apply_recent_staffing_corridor(hourly_df, forecast_start, location_to_planni
             .drop_duplicates(["location_id", "hour"])
         )
         orders_hourly = rp.load_recent_orders_by_hour(
-            forecast_start, location_to_planning, source_engine=source_engine
+            forecast_start, location_to_planning, source_engine=source_engine,
+            order_history_loader=order_history_loader,
         )
         recent = sc.recent_daily_orders(orders_hourly, hour_segments, lookback_dates)
         trend = sc.build_trend_ratio(hourly_df, recent)
@@ -2978,9 +2981,14 @@ def apply_feedback_closing_hour_clamp(hourly_df):
     return sc.apply_feedback_closing_hour_clamp(hourly_df)
 
 
-def apply_recent_productivity_slots(hourly_df, forecast_start, location_to_planning, *, source_engine=None):
+def apply_recent_productivity_slots(
+    hourly_df, forecast_start, location_to_planning, *, source_engine=None, order_history_loader=None,
+):
     start, finish = sc.lookback_window(forecast_start, rp.PRODUCTIVITY_LOOKBACK_DAYS)
-    orders_hourly = rp.load_recent_orders_by_hour(forecast_start, location_to_planning, source_engine=source_engine)
+    orders_hourly = rp.load_recent_orders_by_hour(
+        forecast_start, location_to_planning, source_engine=source_engine,
+        order_history_loader=order_history_loader,
+    )
     engine = cm.build_engine() if source_engine is None else source_engine
     schedule_df = cm.prepare_schedule_history(
         cm.load_schedule_history(
@@ -3008,7 +3016,7 @@ def run_business_reports(
     forecast_df=None, *, output_dir=None, forecast_path=None,
     partner_order_audit=None, actual_slots=None, use_actual_holdout=None,
     source_engine=None, partner_mapping_path=None, payment_report_path=None,
-    delivery_hourly_path=None,
+    delivery_hourly_path=None, order_history_loader=None,
 ):
     """Build shifts/reports from in-memory courier results or the legacy CSV."""
     output_dir = Path(OUTPUT_DIR if output_dir is None else output_dir)
@@ -3110,6 +3118,7 @@ def run_business_reports(
                 forecast_df["segment_datetime"].min(),
                 partner_grouping.location_to_planning,
                 source_engine=source_engine,
+                order_history_loader=order_history_loader,
             )
         )
     corridor_table = pd.DataFrame()
@@ -3120,6 +3129,7 @@ def run_business_reports(
             forecast_df["segment_datetime"].min(),
             partner_grouping.location_to_planning,
             source_engine=source_engine,
+            order_history_loader=order_history_loader,
         )
     hour_staffing_gate_audit = pd.DataFrame()
     if sc.RECENT_HOUR_STAFFING_GATE:

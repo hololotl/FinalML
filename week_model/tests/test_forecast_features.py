@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+from sqlalchemy import create_engine
 
 from week_model import main as wm
 from week_model import forecast
@@ -63,6 +64,31 @@ class SeasonalMeanTest(unittest.TestCase):
 
 
 class ActivityFilterTest(unittest.TestCase):
+    def test_forecast_loads_only_orders_in_the_sixty_day_window(self):
+        start = pd.Timestamp("2026-11-16", tz="Europe/Moscow")
+        oldest = start - pd.Timedelta(days=60)
+        engine = create_engine("sqlite://")
+        orders = pd.DataFrame({
+            wm.LOCATION_COLUMN: ["old", "included", "recent", "at_start", "future"],
+            wm.TIMESTAMP_COLUMN: [
+                ts.value // 1_000_000 for ts in (
+                    oldest - pd.Timedelta(milliseconds=1), oldest,
+                    start - pd.Timedelta(milliseconds=1), start,
+                    start + pd.Timedelta(days=1),
+                )
+            ],
+        })
+        try:
+            orders.to_sql(wm.TABLE_NAME, engine, index=False)
+            with patch.object(wm, "prepare_data", wraps=wm.prepare_data) as prepare:
+                forecast.build_feature_frame_until_forecast(
+                    start, start + pd.Timedelta(days=7), source_engine=engine, history_days=60,
+                )
+            loaded = prepare.call_args.args[0]
+            self.assertEqual(loaded[wm.LOCATION_COLUMN].tolist(), ["recent", "included"])
+        finally:
+            engine.dispose()
+
     def test_exact_30_day_boundaries_and_future_orders(self):
         start = pd.Timestamp("2026-11-09", tz="Europe/Moscow")
         orders = pd.DataFrame({

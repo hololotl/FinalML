@@ -49,6 +49,44 @@ class PipelineTests(unittest.TestCase):
         third.assert_not_called()
         self.assertIsNone(result.couriers)
 
+    def test_pipeline_reads_orders_once_and_slices_each_stage_window(self):
+        start = pd.Timestamp("2026-11-02", tz="Europe/Moscow")
+        finish = start + pd.Timedelta(days=7)
+        raw = pd.DataFrame({
+            cm.TIMESTAMP_COLUMN: [cm.datetime_to_ms(start + pd.Timedelta(days=d)) for d in (-60, -28, -14, 0, 1)],
+            "vehicle": [1, 2, 3, 4, 5],
+        })
+        seen = []
+
+        def load_slice(engine, load_history, days, end):
+            begin = end - pd.Timedelta(days=days)
+            history = load_history(engine, cm.datetime_to_ms(begin), cm.datetime_to_ms(end))
+            seen.append(history.vehicle.tolist())
+            history["vehicle"] = 0
+
+        def orders_model(*args, source_engine, order_history_loader, **kwargs):
+            load_slice(source_engine, order_history_loader, 60, start)
+            return pd.DataFrame({"prediction": [10.0]})
+
+        def courier_model(*args, source_engine, order_history_loader, **kwargs):
+            load_slice(source_engine, order_history_loader, 14, start + pd.Timedelta(days=1))
+            return cm.CourierRunResult(pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), Path("unused"))
+
+        def shift_model(*args, source_engine, order_history_loader, **kwargs):
+            load_slice(source_engine, order_history_loader, 28, start)
+            return {}
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(cm, "load_order_vehicle_history", return_value=raw) as query, \
+             patch.object(pipeline.orders_model, "run_forecast", side_effect=orders_model), \
+             patch.object(cm, "run_courier_forecast", side_effect=courier_model), \
+             patch.object(br, "run_business_reports", side_effect=shift_model), \
+             contextlib.redirect_stdout(io.StringIO()):
+            pipeline.run_pipeline(start, finish, output_dir=directory)
+        query.assert_called_once()
+        self.assertEqual(query.call_args.args[1:], (cm.datetime_to_ms(start - pd.Timedelta(days=60)), cm.datetime_to_ms(finish)))
+        self.assertEqual(seen, [[1, 2, 3], [4], [2, 3]])
+
     def test_invalid_period_fails_before_running_any_stage(self):
         with patch.object(pipeline.orders_model, "run_forecast") as first:
             with self.assertRaises(ValueError):

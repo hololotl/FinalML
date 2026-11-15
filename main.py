@@ -15,6 +15,7 @@ import pandas as pd
 from week_model import forecast as orders_model
 from courier_model import main as courier_model
 from courier_model import business_reports
+from courier_model import recent_productivity
 from pipeline_service.settings import Settings
 from pipeline_service.storage import ResultStore
 
@@ -80,6 +81,25 @@ def run_pipeline(
     results_engine = None
     store = result_store
     created = False
+    shared_order_history = None
+
+    def load_order_history(engine, start_ms, finish_ms):
+        nonlocal shared_order_history
+        if shared_order_history is None:
+            history_start = min(
+                start - pd.Timedelta(days=settings.forecast_history_days),
+                start - pd.Timedelta(days=courier_model.HISTORY_LOOKBACK_DAYS),
+                start.normalize() - pd.Timedelta(days=recent_productivity.PRODUCTIVITY_LOOKBACK_DAYS),
+            )
+            # The courier history can end at the first forecast segment, after start.
+            shared_order_history = courier_model.load_order_vehicle_history(
+                engine,
+                courier_model.datetime_to_ms(history_start.floor("ms")),
+                finish.ceil("ms").value // 1_000_000,
+            )
+        timestamps = shared_order_history[courier_model.TIMESTAMP_COLUMN]
+        return shared_order_history.loc[(timestamps >= start_ms) & (timestamps < finish_ms)]
+
     try:
         if store is None and settings.results_db_url:
             results_engine = settings.engine(results=True)
@@ -104,7 +124,7 @@ def run_pipeline(
         orders = execute_stage("orders", lambda: orders_model.run_forecast(
             start, finish, output_path=output_dir / "orders.csv", artifact_path=settings.model_artifact_path,
             source_engine=source_engine, partner_mapping_path=settings.partner_mapping_path,
-            orders_limit=settings.orders_limit,
+            history_days=settings.forecast_history_days, order_history_loader=load_order_history,
         ), lambda frame: {"orders_forecast": frame})
         couriers, reports = None, {}
         if orders.empty:
@@ -118,6 +138,7 @@ def run_pipeline(
             couriers = execute_stage("couriers", lambda: courier_model.run_courier_forecast(
                 orders, output_dir=output_dir / "courier", delivery_duration_path=settings.delivery_duration_path,
                 source_engine=source_engine, partner_mapping_path=settings.partner_mapping_path,
+                order_history_loader=load_order_history,
             ), lambda value: value.debug_frames or {
                 "courier_forecast": value.forecast, "actual_slots_by_window": value.actual_slots,
                 "partner_grouping_order_audit": value.partner_order_audit,
@@ -128,6 +149,7 @@ def run_pipeline(
                 actual_slots=couriers.actual_slots, use_actual_holdout=use_actual_holdout,
                 source_engine=source_engine, partner_mapping_path=settings.partner_mapping_path,
                 payment_report_path=settings.payment_report_path, delivery_hourly_path=settings.delivery_hourly_path,
+                order_history_loader=load_order_history,
             ), lambda value: value)
         summary = {"orders_rows": len(orders), "locations": int(orders.location_id.nunique()) if "location_id" in orders else 0,
                    "predicted_orders": float(orders.prediction.sum()) if "prediction" in orders else 0.0,

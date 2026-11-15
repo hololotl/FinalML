@@ -25,7 +25,7 @@ class Settings:
     payment_report_path: Path = PROJECT_DIR / "courier_model/orders_payment_report.csv"
     delivery_duration_path: Path = PROJECT_DIR / "courier_model/res/delivery_duration/delivery_duration_by_planning_time_segment.csv"
     delivery_hourly_path: Path = PROJECT_DIR / "courier_model/res/delivery_duration/delivery_duration_by_planning_hour.csv"
-    orders_limit: int = 2_000_000
+    forecast_history_days: int = 60
     connect_timeout_seconds: int = 10
     statement_timeout_ms: int = 60_000
     results_batch_size: int = 1000
@@ -42,7 +42,7 @@ class Settings:
             payment_report_path=_path(env, "ORDERS_PAYMENT_REPORT_PATH", "courier_model/orders_payment_report.csv"),
             delivery_duration_path=_path(env, "DELIVERY_DURATION_PATH", "courier_model/res/delivery_duration/delivery_duration_by_planning_time_segment.csv"),
             delivery_hourly_path=_path(env, "DELIVERY_DURATION_HOURLY_PATH", "courier_model/res/delivery_duration/delivery_duration_by_planning_hour.csv"),
-            orders_limit=int(env.get("FORECAST_ORDERS_LIMIT", "2000000")),
+            forecast_history_days=int(env.get("FORECAST_HISTORY_DAYS", "60")),
             connect_timeout_seconds=int(env.get("DB_CONNECT_TIMEOUT_SECONDS", "10")),
             statement_timeout_ms=int(env.get("DB_STATEMENT_TIMEOUT_MS", "60000")),
             results_batch_size=int(env.get("RESULTS_BATCH_SIZE", "1000")),
@@ -51,7 +51,7 @@ class Settings:
         return settings
 
     def validate(self):
-        for value in (self.orders_limit, self.connect_timeout_seconds, self.statement_timeout_ms, self.results_batch_size):
+        for value in (self.forecast_history_days, self.connect_timeout_seconds, self.statement_timeout_ms, self.results_batch_size):
             if value <= 0:
                 raise ValueError("Limits, timeouts and batch size must be positive")
         source = make_url(self.source_db_url)
@@ -93,7 +93,7 @@ class Settings:
             else:
                 checksum = None
             inputs[name] = {"path": str(path), "sha256": checksum}
-        return {"inputs": inputs, "orders_limit": self.orders_limit,
+        return {"inputs": inputs, "forecast_history_days": self.forecast_history_days,
                 "connect_timeout_seconds": self.connect_timeout_seconds,
                 "statement_timeout_ms": self.statement_timeout_ms,
                 "results_batch_size": self.results_batch_size}

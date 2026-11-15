@@ -2215,7 +2215,7 @@ class CourierRunResult:
 
 def run_courier_forecast(
     predictions=None, *, output_dir=None, predictions_path=None, delivery_duration_path=None,
-    source_engine=None, partner_mapping_path=None,
+    source_engine=None, partner_mapping_path=None, order_history_loader=None,
 ):
     """Calculate couriers from a DataFrame or legacy CSV, writing debug outputs."""
     output_dir = Path(OUTPUT_DIR if output_dir is None else output_dir)
@@ -2244,7 +2244,8 @@ def run_courier_forecast(
 
     engine = build_engine() if source_engine is None else source_engine
     transport_by_location = load_location_transport(engine)
-    order_df = load_order_vehicle_history(engine, history_start_ms, history_finish_ms)
+    load_history = load_order_vehicle_history if order_history_loader is None else order_history_loader
+    order_df = load_history(engine, history_start_ms, history_finish_ms)
     order_df = prepare_order_history(order_df, location_to_group, location_segment_map)
     location_overall_share_lookup = build_location_overall_share_lookup(order_df)
     order_counts, location_share, segment_share, global_share = build_order_share_tables(

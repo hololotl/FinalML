@@ -28,7 +28,7 @@ OUTPUT_PATH = Path(
         OUTPUT_DIR / "future_predictions.csv",
     )
 )
-FORECAST_ORDERS_LIMIT = int(os.getenv("FORECAST_ORDERS_LIMIT", "2000000"))
+FORECAST_HISTORY_DAYS = int(os.getenv("FORECAST_HISTORY_DAYS", "60"))
 
 
 _START_TIME = time.perf_counter()
@@ -234,13 +234,22 @@ def add_time_segment_fast(df, location_segment_map, location_to_group):
 
 def build_feature_frame_until_forecast(
     forecast_start, forecast_finish, *, source_engine=None,
-    partner_mapping_path=None, orders_limit=None,
+    partner_mapping_path=None, history_days=None, order_history_loader=None,
 ):
+    history_days = FORECAST_HISTORY_DAYS if history_days is None else history_days
+    if history_days <= 0:
+        raise ValueError("FORECAST_HISTORY_DAYS must be positive")
+    history_start = forecast_start - pd.Timedelta(days=history_days)
     log_step("Creating DB engine")
     engine = wm.build_engine() if source_engine is None else source_engine
-    orders_limit = FORECAST_ORDERS_LIMIT if orders_limit is None else orders_limit
-    log_step(f"Loading orders with limit={orders_limit:,}")
-    orders_df = wm.load_orders(engine, limit=orders_limit)
+    log_step(f"Loading orders from {history_start} to {forecast_start} (exclusive)")
+    start_ms = history_start.ceil("ms").value // 1_000_000
+    finish_ms = forecast_start.ceil("ms").value // 1_000_000
+    if order_history_loader is None:
+        orders_df = wm.load_orders(engine, start_ms=start_ms, finish_ms=finish_ms)
+    else:
+        orders_df = order_history_loader(engine, start_ms, finish_ms)[[wm.LOCATION_COLUMN, wm.TIMESTAMP_COLUMN]]
+        orders_df = orders_df.sort_values(wm.TIMESTAMP_COLUMN, ascending=False)
     log_step("Loaded orders", orders_df)
     log_step("Loading work hours")
     work_hours_df = wm.load_work_hours_df(engine)
@@ -263,6 +272,8 @@ def build_feature_frame_until_forecast(
         f"30-day activity: {len(active_locations)} active planning locations; "
         f"{grouped_orders_df[wm.LOCATION_COLUMN].nunique() - len(active_locations)} skipped"
     )
+    if not active_locations:
+        return pd.DataFrame({"segment_datetime": pd.DatetimeIndex([], tz=forecast_start.tz)})
     location_segments = wm.build_location_segments(grouped_orders_df)
     log_step("Built location segments", location_segments)
     location_segment_map = dict(
@@ -328,7 +339,7 @@ def build_feature_frame_until_forecast(
 
 def run_forecast(
     forecast_start=None, forecast_finish=None, *, output_path=None, artifact_path=None,
-    source_engine=None, partner_mapping_path=None, orders_limit=None,
+    source_engine=None, partner_mapping_path=None, history_days=None, order_history_loader=None,
 ):
     """Generate orders, keep the debug CSV and return its rows in memory."""
     forecast_start = parse_moscow_datetime(FORECAST_START if forecast_start is None else forecast_start)
@@ -343,7 +354,7 @@ def run_forecast(
         forecast_start,
         forecast_finish,
         source_engine=source_engine, partner_mapping_path=partner_mapping_path,
-        orders_limit=orders_limit,
+        history_days=history_days, order_history_loader=order_history_loader,
     )
     target_df = feature_df[
         (feature_df["segment_datetime"] >= forecast_start)
