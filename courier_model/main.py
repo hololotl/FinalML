@@ -2215,7 +2215,7 @@ class CourierRunResult:
 
 def run_courier_forecast(
     predictions=None, *, output_dir=None, predictions_path=None, delivery_duration_path=None,
-    source_engine=None, partner_mapping_path=None, order_history_loader=None,
+    source_engine=None, partner_mapping_path=None, history_cutoff=None, order_history_loader=None,
 ):
     """Calculate couriers from a DataFrame or legacy CSV, writing debug outputs."""
     output_dir = Path(OUTPUT_DIR if output_dir is None else output_dir)
@@ -2232,7 +2232,8 @@ def run_courier_forecast(
     )
 
     location_segment_map = build_location_segment_map(pred_df)
-    history_finish = pred_df["segment_datetime"].min()
+    prediction_start = pred_df["segment_datetime"].min()
+    history_finish = prediction_start if history_cutoff is None else history_cutoff
     history_start = history_finish - pd.Timedelta(days=HISTORY_LOOKBACK_DAYS)
     history_start_ms = datetime_to_ms(history_start)
     history_finish_ms = datetime_to_ms(history_finish)
@@ -2254,6 +2255,10 @@ def run_courier_forecast(
 
     schedule_df = load_schedule_history(engine, history_start_ms, history_finish_ms)
     schedule_df = prepare_schedule_history(schedule_df, location_to_group)
+    if history_cutoff is not None and not schedule_df.empty:
+        # The overlap query can return shifts spanning a history boundary.
+        schedule_df["schedule_start_dt"] = schedule_df["schedule_start_dt"].clip(lower=history_start)
+        schedule_df["schedule_finish_dt"] = schedule_df["schedule_finish_dt"].clip(upper=history_finish)
     locations_with_recent_schedule = build_locations_with_recent_schedule(
         schedule_df
     )
@@ -2302,7 +2307,6 @@ def run_courier_forecast(
         history_start,
         history_finish,
     )
-    prediction_start = pred_df["segment_datetime"].min()
     prediction_finish = pred_df["segment_end"].max()
     prediction_schedule_df = load_schedule_history(
         engine,

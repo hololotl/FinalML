@@ -3016,7 +3016,7 @@ def run_business_reports(
     forecast_df=None, *, output_dir=None, forecast_path=None,
     partner_order_audit=None, actual_slots=None, use_actual_holdout=None,
     source_engine=None, partner_mapping_path=None, payment_report_path=None,
-    delivery_hourly_path=None, order_history_loader=None,
+    delivery_hourly_path=None, history_cutoff=None, order_history_loader=None,
 ):
     """Build shifts/reports from in-memory courier results or the legacy CSV."""
     output_dir = Path(OUTPUT_DIR if output_dir is None else output_dir)
@@ -3050,6 +3050,8 @@ def run_business_reports(
         if partner_order_audit is None else partner_order_audit.copy()
     )
     transport_by_location = build_location_transport_lookup(locations_df)
+    forecast_start = forecast_df["segment_datetime"].min()
+    history_cutoff = forecast_start if history_cutoff is None else history_cutoff
     forecast_df = cm.enforce_transport_on_forecast(
         forecast_df,
         transport_by_location,
@@ -3071,7 +3073,7 @@ def run_business_reports(
     window_extension_audit = pd.DataFrame()
     if EXTEND_WINDOW_BY_COURIER_PRESENCE:
         courier_presence = load_courier_presence_by_hour(
-            forecast_df["segment_datetime"].min(),
+            history_cutoff,
             partner_grouping.location_to_planning,
             source_engine=source_engine,
         )
@@ -3099,7 +3101,7 @@ def run_business_reports(
     payment_quality_audit = build_payment_quality_audit(
         payment_rows,
         payment_metadata,
-        forecast_df["segment_datetime"].min(),
+        forecast_start,
     )
     delivery_p70_rates = load_delivery_p70_rates(
         DELIVERY_DURATION_HOURLY_PATH if delivery_hourly_path is None else Path(delivery_hourly_path)
@@ -3115,7 +3117,7 @@ def run_business_reports(
         hourly_df, productivity_table, productivity_audit = (
             apply_recent_productivity_slots(
                 hourly_df,
-                forecast_df["segment_datetime"].min(),
+                history_cutoff,
                 partner_grouping.location_to_planning,
                 source_engine=source_engine,
                 order_history_loader=order_history_loader,
@@ -3126,7 +3128,7 @@ def run_business_reports(
     if sc.STAFFING_CORRIDOR_ENABLED:
         hourly_df, corridor_table, corridor_audit = apply_recent_staffing_corridor(
             hourly_df,
-            forecast_df["segment_datetime"].min(),
+            history_cutoff,
             partner_grouping.location_to_planning,
             source_engine=source_engine,
             order_history_loader=order_history_loader,
@@ -3135,7 +3137,7 @@ def run_business_reports(
     if sc.RECENT_HOUR_STAFFING_GATE:
         hourly_df, hour_staffing_gate_audit = apply_recent_hour_staffing_gate(
             hourly_df,
-            forecast_df["segment_datetime"].min(),
+            history_cutoff,
             partner_grouping.location_to_planning,
             source_engine=source_engine,
         )

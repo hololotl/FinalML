@@ -121,7 +121,7 @@ def expand_segment_grid_until(segment_df, finish_datetime):
     return merged
 
 
-def add_future_open_hours(segment_grid, historical_segment_df, forecast_start):
+def add_future_open_hours(segment_grid, historical_segment_df, history_cutoff):
     log_step("Adding future open_hours fallback values", segment_grid)
     segment_grid = segment_grid.copy()
     history = historical_segment_df.copy()
@@ -144,7 +144,7 @@ def add_future_open_hours(segment_grid, historical_segment_df, forecast_start):
     )
     time_only = history.groupby("time_segment")["open_hours"].mean().to_dict()
 
-    is_future = segment_grid["segment_datetime"] >= forecast_start
+    is_future = segment_grid["segment_datetime"] >= history_cutoff
     future_rows = segment_grid.loc[is_future]
     future_open_hours = []
     for row in future_rows.itertuples(index=False):
@@ -234,17 +234,20 @@ def add_time_segment_fast(df, location_segment_map, location_to_group):
 
 def build_feature_frame_until_forecast(
     forecast_start, forecast_finish, *, source_engine=None,
-    partner_mapping_path=None, history_days=None, order_history_loader=None,
+    partner_mapping_path=None, history_days=None, history_cutoff=None, order_history_loader=None,
 ):
     history_days = FORECAST_HISTORY_DAYS if history_days is None else history_days
     if history_days <= 0:
         raise ValueError("FORECAST_HISTORY_DAYS must be positive")
-    history_start = forecast_start - pd.Timedelta(days=history_days)
+    history_cutoff = forecast_start if history_cutoff is None else parse_moscow_datetime(history_cutoff)
+    if history_cutoff > forecast_start:
+        raise ValueError("history_cutoff must not be after forecast_start")
+    history_start = history_cutoff - pd.Timedelta(days=history_days)
     log_step("Creating DB engine")
     engine = wm.build_engine() if source_engine is None else source_engine
-    log_step(f"Loading orders from {history_start} to {forecast_start} (exclusive)")
+    log_step(f"Loading orders from {history_start} to {history_cutoff} (exclusive)")
     start_ms = history_start.ceil("ms").value // 1_000_000
-    finish_ms = forecast_start.ceil("ms").value // 1_000_000
+    finish_ms = history_cutoff.ceil("ms").value // 1_000_000
     if order_history_loader is None:
         orders_df = wm.load_orders(engine, start_ms=start_ms, finish_ms=finish_ms)
     else:
@@ -257,7 +260,7 @@ def build_feature_frame_until_forecast(
 
     log_step("Preparing orders")
     orders_df = wm.prepare_data(orders_df)
-    orders_df = orders_df[orders_df[wm.TIMESTAMP_COLUMN] < forecast_start].copy()
+    orders_df = orders_df[orders_df[wm.TIMESTAMP_COLUMN] < history_cutoff].copy()
     log_step("Prepared and filtered orders", orders_df)
 
     log_step("Building location groups and segments")
@@ -267,7 +270,7 @@ def build_feature_frame_until_forecast(
         grouping = wm.load_partner_grouping(partner_mapping_path)
         location_to_group = grouping.location_to_planning
     grouped_orders_df = wm.apply_location_grouping(orders_df, location_to_group)
-    active_locations = wm.active_planning_locations(grouped_orders_df, forecast_start)
+    active_locations = wm.active_planning_locations(grouped_orders_df, history_cutoff)
     log_step(
         f"30-day activity: {len(active_locations)} active planning locations; "
         f"{grouped_orders_df[wm.LOCATION_COLUMN].nunique() - len(active_locations)} skipped"
@@ -322,12 +325,12 @@ def build_feature_frame_until_forecast(
     segment_grid = add_future_open_hours(
         segment_grid,
         historical_segment_df,
-        forecast_start,
+        history_cutoff,
     )
     feature_df = wm.create_segment_features(segment_grid)
     log_step("Created segment features", feature_df)
     historical_feature_df = feature_df[
-        feature_df["segment_datetime"] < forecast_start
+        feature_df["segment_datetime"] < history_cutoff
     ].copy()
     log_step("Adding location stats from historical rows", historical_feature_df)
     feature_df = wm.add_location_stats(historical_feature_df, feature_df)
@@ -339,7 +342,8 @@ def build_feature_frame_until_forecast(
 
 def run_forecast(
     forecast_start=None, forecast_finish=None, *, output_path=None, artifact_path=None,
-    source_engine=None, partner_mapping_path=None, history_days=None, order_history_loader=None,
+    source_engine=None, partner_mapping_path=None, history_days=None, history_cutoff=None,
+    order_history_loader=None,
 ):
     """Generate orders, keep the debug CSV and return its rows in memory."""
     forecast_start = parse_moscow_datetime(FORECAST_START if forecast_start is None else forecast_start)
@@ -354,7 +358,7 @@ def run_forecast(
         forecast_start,
         forecast_finish,
         source_engine=source_engine, partner_mapping_path=partner_mapping_path,
-        history_days=history_days, order_history_loader=order_history_loader,
+        history_days=history_days, history_cutoff=history_cutoff, order_history_loader=order_history_loader,
     )
     target_df = feature_df[
         (feature_df["segment_datetime"] >= forecast_start)

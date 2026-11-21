@@ -66,14 +66,16 @@ class SeasonalMeanTest(unittest.TestCase):
 class ActivityFilterTest(unittest.TestCase):
     def test_forecast_loads_only_orders_in_the_sixty_day_window(self):
         start = pd.Timestamp("2026-11-16", tz="Europe/Moscow")
-        oldest = start - pd.Timedelta(days=60)
+        cutoff = start - pd.Timedelta(days=7)
+        oldest = cutoff - pd.Timedelta(days=60)
         engine = create_engine("sqlite://")
         orders = pd.DataFrame({
-            wm.LOCATION_COLUMN: ["old", "included", "recent", "at_start", "future"],
+            wm.LOCATION_COLUMN: ["old", "included", "recent", "at_cutoff", "gap", "future"],
             wm.TIMESTAMP_COLUMN: [
                 ts.value // 1_000_000 for ts in (
                     oldest - pd.Timedelta(milliseconds=1), oldest,
-                    start - pd.Timedelta(milliseconds=1), start,
+                    cutoff - pd.Timedelta(milliseconds=1), cutoff,
+                    start - pd.Timedelta(days=1),
                     start + pd.Timedelta(days=1),
                 )
             ],
@@ -81,11 +83,16 @@ class ActivityFilterTest(unittest.TestCase):
         try:
             orders.to_sql(wm.TABLE_NAME, engine, index=False)
             with patch.object(wm, "prepare_data", wraps=wm.prepare_data) as prepare:
-                forecast.build_feature_frame_until_forecast(
-                    start, start + pd.Timedelta(days=7), source_engine=engine, history_days=60,
+                features = forecast.build_feature_frame_until_forecast(
+                    start, start + pd.Timedelta(days=7), source_engine=engine,
+                    history_days=60, history_cutoff=cutoff,
                 )
             loaded = prepare.call_args.args[0]
             self.assertEqual(loaded[wm.LOCATION_COLUMN].tolist(), ["recent", "included"])
+            unknown = features[features.segment_datetime >= cutoff]
+            self.assertFalse(unknown.empty)
+            self.assertTrue(unknown.orders_count.isna().all())
+            self.assertTrue((features.segment_datetime >= start).any())
         finally:
             engine.dispose()
 

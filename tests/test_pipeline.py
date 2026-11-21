@@ -52,8 +52,9 @@ class PipelineTests(unittest.TestCase):
     def test_pipeline_reads_orders_once_and_slices_each_stage_window(self):
         start = pd.Timestamp("2026-11-02", tz="Europe/Moscow")
         finish = start + pd.Timedelta(days=7)
+        cutoff = start - pd.Timedelta(days=7)
         raw = pd.DataFrame({
-            cm.TIMESTAMP_COLUMN: [cm.datetime_to_ms(start + pd.Timedelta(days=d)) for d in (-60, -28, -14, 0, 1)],
+            cm.TIMESTAMP_COLUMN: [cm.datetime_to_ms(cutoff + pd.Timedelta(days=d)) for d in (-60, -28, -14, 0, 1)],
             "vehicle": [1, 2, 3, 4, 5],
         })
         seen = []
@@ -64,16 +65,19 @@ class PipelineTests(unittest.TestCase):
             seen.append(history.vehicle.tolist())
             history["vehicle"] = 0
 
-        def orders_model(*args, source_engine, order_history_loader, **kwargs):
-            load_slice(source_engine, order_history_loader, 60, start)
+        def orders_model(*args, source_engine, order_history_loader, history_cutoff, **kwargs):
+            self.assertEqual(history_cutoff, cutoff)
+            load_slice(source_engine, order_history_loader, 60, history_cutoff)
             return pd.DataFrame({"prediction": [10.0]})
 
-        def courier_model(*args, source_engine, order_history_loader, **kwargs):
-            load_slice(source_engine, order_history_loader, 14, start + pd.Timedelta(days=1))
+        def courier_model(*args, source_engine, order_history_loader, history_cutoff, **kwargs):
+            self.assertEqual(history_cutoff, cutoff)
+            load_slice(source_engine, order_history_loader, 14, history_cutoff)
             return cm.CourierRunResult(pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), Path("unused"))
 
-        def shift_model(*args, source_engine, order_history_loader, **kwargs):
-            load_slice(source_engine, order_history_loader, 28, start)
+        def shift_model(*args, source_engine, order_history_loader, history_cutoff, **kwargs):
+            self.assertEqual(history_cutoff, cutoff)
+            load_slice(source_engine, order_history_loader, 28, history_cutoff)
             return {}
 
         with tempfile.TemporaryDirectory() as directory, \
@@ -84,8 +88,8 @@ class PipelineTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()):
             pipeline.run_pipeline(start, finish, output_dir=directory)
         query.assert_called_once()
-        self.assertEqual(query.call_args.args[1:], (cm.datetime_to_ms(start - pd.Timedelta(days=60)), cm.datetime_to_ms(finish)))
-        self.assertEqual(seen, [[1, 2, 3], [4], [2, 3]])
+        self.assertEqual(query.call_args.args[1:], (cm.datetime_to_ms(cutoff - pd.Timedelta(days=60)), cm.datetime_to_ms(cutoff)))
+        self.assertEqual(seen, [[1, 2, 3], [3], [2, 3]])
 
     def test_invalid_period_fails_before_running_any_stage(self):
         with patch.object(pipeline.orders_model, "run_forecast") as first:
