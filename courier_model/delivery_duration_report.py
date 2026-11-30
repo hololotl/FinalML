@@ -32,6 +32,7 @@ HISTORY_FINISH = os.getenv("DELIVERY_DURATION_HISTORY_FINISH", "").strip()
 MAX_DURATION_MINUTES = float(
     os.getenv("DELIVERY_DURATION_MAX_MINUTES", "360")
 )
+RECENT_HISTORY_DAYS = 28
 MIN_DURATION_MINUTES = float(
     os.getenv("DELIVERY_DURATION_MIN_MINUTES", "0")
 )
@@ -293,13 +294,7 @@ def build_planning_time_segment_report(valid_rows):
         "time_segment",
         "vehicle_type",
     ]
-    report = (
-        valid_rows.groupby(group_columns, dropna=False)
-        .apply(summarize_duration, include_groups=False)
-        .reset_index()
-    )
-    report["time_window"] = report["time_segment"].map(TIME_SEGMENT_WINDOWS)
-    return report[
+    columns = (
         group_columns
         + [
             "time_window",
@@ -313,7 +308,16 @@ def build_planning_time_segment_report(valid_rows):
             "max_minutes",
             "std_minutes",
         ]
-    ].sort_values(["planning_location_id", "time_window", "vehicle_type"])
+    )
+    if valid_rows.empty:
+        return pd.DataFrame(columns=columns)
+    report = (
+        valid_rows.groupby(group_columns, dropna=False)
+        .apply(summarize_duration, include_groups=False)
+        .reset_index()
+    )
+    report["time_window"] = report["time_segment"].map(TIME_SEGMENT_WINDOWS)
+    return report[columns].sort_values(["planning_location_id", "time_window", "vehicle_type"])
 
 
 def build_planning_hourly_report(valid_rows):
@@ -325,15 +329,7 @@ def build_planning_hourly_report(valid_rows):
         "vehicle_type",
         "delivery_hour",
     ]
-    report = (
-        valid_rows.groupby(group_columns, dropna=False)
-        .apply(summarize_duration, include_groups=False)
-        .reset_index()
-    )
-    report["hour_window"] = report["delivery_hour"].map(
-        lambda hour: f"{int(hour):02d}:00-{int(hour) + 1:02d}:00"
-    )
-    return report[
+    columns = (
         group_columns
         + [
             "hour_window",
@@ -347,7 +343,51 @@ def build_planning_hourly_report(valid_rows):
             "max_minutes",
             "std_minutes",
         ]
-    ].sort_values(["planning_location_id", "delivery_hour", "vehicle_type"])
+    )
+    if valid_rows.empty:
+        return pd.DataFrame(columns=columns)
+    report = (
+        valid_rows.groupby(group_columns, dropna=False)
+        .apply(summarize_duration, include_groups=False)
+        .reset_index()
+    )
+    report["hour_window"] = report["delivery_hour"].map(
+        lambda hour: f"{int(hour):02d}:00-{int(hour) + 1:02d}:00"
+    )
+    return report[columns].sort_values(["planning_location_id", "delivery_hour", "vehicle_type"])
+
+
+def build_recent_duration_reports(orders, history_start, history_finish, grouping, segment_map, location_names=None):
+    """Use completed deliveries known before the run's exclusive cutoff."""
+    start_ms = parse_datetime_to_ms(history_start)
+    finish_ms = parse_datetime_to_ms(history_finish)
+    history = orders.loc[
+        orders["delivering_at"].ge(start_ms) & orders["delivering_at"].lt(finish_ms)
+    ].copy()
+    prepared = prepare_duration_rows(history, grouping, segment_map, location_names or {})
+    completed_before_cutoff = prepared["finished_at"].gt(0) & prepared["finished_at"].lt(finish_ms)
+    prepared["included_in_report"] &= completed_before_cutoff
+    valid = prepared.loc[prepared["included_in_report"]]
+    quality = build_quality_summary(prepared, str(history_start), str(history_finish))
+    quality.loc[quality["metric"].eq("orders_with_both_timestamps"), "value"] = int(
+        (prepared["delivering_at"].gt(0) & prepared["finished_at"].gt(0)).sum()
+    )
+    quality = pd.concat([
+        quality,
+        pd.DataFrame([
+            {"metric": "source", "value": "recent_orders"},
+            {"metric": "unfinished_at_cutoff", "value": int((~completed_before_cutoff).sum())},
+        ]),
+    ], ignore_index=True)
+    return {
+        "delivery_duration_by_planning_time_segment": round_duration_columns(
+            build_planning_time_segment_report(valid)
+        ),
+        "delivery_duration_by_planning_hour": round_duration_columns(
+            build_planning_hourly_report(valid)
+        ),
+        "delivery_duration_data_quality": quality,
+    }
 
 
 def build_quality_summary(

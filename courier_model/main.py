@@ -297,7 +297,7 @@ def vehicle_to_type(vehicle):
         vehicle_int = int(vehicle)
     except (TypeError, ValueError):
         vehicle_int = 2
-    if vehicle_int == 1:
+    if vehicle_int in (0, 1, 3):
         return BIKE
     return AUTO
 
@@ -589,6 +589,8 @@ def load_order_vehicle_history(engine, history_start_ms, history_finish_ms):
         SELECT
             o.{LOCATION_COLUMN} AS {LOCATION_COLUMN},
             o.{TIMESTAMP_COLUMN} AS {TIMESTAMP_COLUMN},
+            o.c_rate_total AS c_rate_total,
+            o.finished_at AS finished_at,
             COALESCE(c.vehicle, 2) AS vehicle
         FROM {TABLE_NAME} o
         LEFT JOIN couriers c
@@ -2214,7 +2216,7 @@ class CourierRunResult:
 
 
 def run_courier_forecast(
-    predictions=None, *, output_dir=None, predictions_path=None, delivery_duration_path=None,
+    predictions=None, *, output_dir=None, predictions_path=None,
     source_engine=None, partner_mapping_path=None, history_cutoff=None, order_history_loader=None,
 ):
     """Calculate couriers from a DataFrame or legacy CSV, writing debug outputs."""
@@ -2273,13 +2275,23 @@ def run_courier_forecast(
         time_productivity,
         global_productivity,
     ) = build_productivity_tables(order_counts, courier_equiv)
+    try:
+        from . import delivery_duration_report as duration_report
+    except ImportError:
+        import delivery_duration_report as duration_report
+    duration_start = history_finish - pd.Timedelta(days=duration_report.RECENT_HISTORY_DAYS)
+    duration_history = load_history(engine, datetime_to_ms(duration_start), history_finish_ms)
+    duration_reports = duration_report.build_recent_duration_reports(
+        duration_history, duration_start, history_finish,
+        partner_grouping, location_segment_map,
+    )
     (
         cycle_location,
         cycle_segment,
         cycle_time_segment,
         cycle_global,
-    ) = load_cycle_time_tables(
-        DELIVERY_DURATION_PATH if delivery_duration_path is None else Path(delivery_duration_path)
+    ) = build_cycle_time_tables(
+        duration_reports["delivery_duration_by_planning_time_segment"]
     )
 
     forecast_df = build_courier_forecast(
@@ -2342,6 +2354,7 @@ def run_courier_forecast(
     )
 
     debug_frames = {
+        **duration_reports,
         "courier_forecast": forecast_df,
         "schedule_suppression_audit": schedule_suppression_audit_df,
         "courier_forecast_summary": summary_df,

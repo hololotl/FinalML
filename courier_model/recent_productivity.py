@@ -1,6 +1,6 @@
 """Convert forecast orders to courier slots with recently observed productivity.
 
-For each (planning location, vehicle, day type, hour) we measure how many
+For each (planning location, vehicle, day type, time_segment) we measure how many
 orders one courier on shift handled during the last weeks:
 
     productivity = orders delivered / couriers on shift
@@ -42,8 +42,10 @@ MIN_COURIER_HOURS = float(os.getenv("PRODUCTIVITY_MIN_COURIER_HOURS", "4"))
 
 def load_recent_orders_by_hour(
     forecast_start, location_to_planning, *, source_engine=None, order_history_loader=None,
+    lookback_days=None,
 ):
-    start, finish = sc.lookback_window(forecast_start, PRODUCTIVITY_LOOKBACK_DAYS)
+    lookback_days = PRODUCTIVITY_LOOKBACK_DAYS if lookback_days is None else lookback_days
+    start, finish = sc.lookback_window(forecast_start, lookback_days)
     engine = cm.build_engine() if source_engine is None else source_engine
     load_history = cm.load_order_vehicle_history if order_history_loader is None else order_history_loader
     orders = load_history(
@@ -75,8 +77,8 @@ def build_productivity_table(orders_hourly, couriers_hourly, hour_segments, look
     """Productivity per (location, vehicle, day type, time_segment).
 
     Day-type cells are shrunk towards the all-days value of the same
-    location/vehicle/time_segment. Segment level (not hour level) keeps the hourly
-    demand smooth, like the model's own slot demand.
+    location/vehicle/time_segment. Pooling history at segment level keeps the
+    conversion rate stable; forecast demand is still calculated for each hour.
     """
     dates = pd.DatetimeIndex(lookback_dates)
     date_day_type = pd.Series(sc.day_type_of(dates), index=dates)
@@ -124,7 +126,7 @@ def build_productivity_table(orders_hourly, couriers_hourly, hour_segments, look
 
 
 def apply_recent_productivity(hourly_df, table):
-    """Replace ``slots_needed`` by mean hourly orders / recent productivity per segment."""
+    """Replace ``slots_needed`` by each hour's orders / recent segment productivity."""
     if hourly_df.empty or table is None or table.empty:
         return hourly_df, pd.DataFrame()
     hourly = hourly_df.copy()
@@ -136,12 +138,8 @@ def apply_recent_productivity(hourly_df, table):
         on=["location_id", "vehicle_type", "time_segment", "_day_type"],
         how="left",
     )
-    positive = hourly["predicted_orders"].where(hourly["predicted_orders"] > 0)
-    mean_orders = positive.groupby(
-        [hourly["location_id"], hourly["date"], hourly["vehicle_type"], hourly["time_segment"]]
-    ).transform("mean")
     has = hourly["productivity"].notna()
-    need = mean_orders.fillna(0.0) / hourly["productivity"]
+    need = hourly["predicted_orders"].fillna(0.0).clip(lower=0) / hourly["productivity"]
     new_slots = np.ceil(need - SLOT_CEIL_TOLERANCE).clip(lower=0)
 
     original = hourly["slots_needed"].astype(int)

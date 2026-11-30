@@ -64,6 +64,26 @@ class SeasonalMeanTest(unittest.TestCase):
 
 
 class ActivityFilterTest(unittest.TestCase):
+    def test_forecast_uses_archived_category_and_classifies_unlisted_locations(self):
+        start = pd.Timestamp("2026-11-23", tz="Europe/Moscow")
+        history = pd.DataFrame({
+            "location_id": ["12", "606", "606"],
+            "delivering_at": [
+                int((start - pd.Timedelta(days=d) + pd.Timedelta(hours=12)).timestamp() * 1000)
+                for d in (15, 16, 17)
+            ],
+        })
+        with patch.object(wm, "load_work_hours_df", return_value=None):
+            features = forecast.build_feature_frame_until_forecast(
+                start, start + pd.Timedelta(days=7), source_engine=object(),
+                order_history_loader=lambda *_: history,
+            )
+
+        target = features[features.segment_datetime.ge(start)]
+        labels = target.groupby("location_id").segment.first().to_dict()
+        self.assertEqual(labels, {"12": "high", "606": "mega"})
+        self.assertIn("lunch", target.loc[target.location_id.eq("12"), "time_segment"].values)
+
     def test_forecast_loads_only_orders_in_the_sixty_day_window(self):
         start = pd.Timestamp("2026-11-16", tz="Europe/Moscow")
         cutoff = start - pd.Timedelta(days=7)

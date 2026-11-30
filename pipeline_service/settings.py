@@ -22,9 +22,6 @@ class Settings:
     output_root: Path = PROJECT_DIR / "pipeline_runs"
     model_artifact_path: Path = PROJECT_DIR / "week_model/res/week_model_artifact.pkl"
     partner_mapping_path: Path = PROJECT_DIR / "courier_model/partner_donor_map.csv"
-    payment_report_path: Path = PROJECT_DIR / "courier_model/orders_payment_report.csv"
-    delivery_duration_path: Path = PROJECT_DIR / "courier_model/res/delivery_duration/delivery_duration_by_planning_time_segment.csv"
-    delivery_hourly_path: Path = PROJECT_DIR / "courier_model/res/delivery_duration/delivery_duration_by_planning_hour.csv"
     forecast_history_days: int = 60
     connect_timeout_seconds: int = 10
     statement_timeout_ms: int = 60_000
@@ -39,9 +36,6 @@ class Settings:
             output_root=_path(env, "PIPELINE_OUTPUT_ROOT", "pipeline_runs"),
             model_artifact_path=_path(env, "WEEK_MODEL_ARTIFACT_PATH", "week_model/res/week_model_artifact.pkl"),
             partner_mapping_path=_path(env, "PARTNER_DONOR_MAP_PATH", "courier_model/partner_donor_map.csv"),
-            payment_report_path=_path(env, "ORDERS_PAYMENT_REPORT_PATH", "courier_model/orders_payment_report.csv"),
-            delivery_duration_path=_path(env, "DELIVERY_DURATION_PATH", "courier_model/res/delivery_duration/delivery_duration_by_planning_time_segment.csv"),
-            delivery_hourly_path=_path(env, "DELIVERY_DURATION_HOURLY_PATH", "courier_model/res/delivery_duration/delivery_duration_by_planning_hour.csv"),
             forecast_history_days=int(env.get("FORECAST_HISTORY_DAYS", "60")),
             connect_timeout_seconds=int(env.get("DB_CONNECT_TIMEOUT_SECONDS", "10")),
             statement_timeout_ms=int(env.get("DB_STATEMENT_TIMEOUT_MS", "60000")),
@@ -81,8 +75,7 @@ class Settings:
     def snapshot(self):
         """Resolved inputs, without connection strings or credentials."""
         inputs = {}
-        for name in ("model_artifact_path", "partner_mapping_path", "payment_report_path",
-                     "delivery_duration_path", "delivery_hourly_path"):
+        for name in ("model_artifact_path", "partner_mapping_path"):
             path = Path(getattr(self, name))
             digest = hashlib.sha256()
             if path.is_file():

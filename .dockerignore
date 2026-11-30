@@ -7,6 +7,7 @@ pipeline_service/*
 !week_model/
 week_model/*
 !week_model/*.py
+!week_model/legacy_location_segments.csv
 !week_model/res/
 week_model/res/*
 !week_model/res/week_model_artifact.pkl

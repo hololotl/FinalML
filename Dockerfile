@@ -13,8 +13,6 @@ COPY pipeline_service/ pipeline_service/
 COPY week_model/ week_model/
 COPY courier_model/ courier_model/
 RUN test -s week_model/res/week_model_artifact.pkl \
-    && test -s courier_model/res/delivery_duration/delivery_duration_by_planning_time_segment.csv \
-    && test -s courier_model/res/delivery_duration/delivery_duration_by_planning_hour.csv \
     && install -d -o 1000 -g 1000 /app/pipeline_runs
 
 USER 1000:1000

@@ -54,7 +54,30 @@ def _timestamp_to_ms(value):
     return int(pd.Timestamp(value).tz_convert("UTC").timestamp() * 1000)
 
 
-def load_payment_rows(engine, start, finish):
+def build_payment_rows(orders, start, finish, location_names=None):
+    """Aggregate positive recorded courier pay from the shared order history."""
+    frame = orders[["location_id", "delivering_at", "c_rate_total"]].copy()
+    frame["c_rate_total"] = pd.to_numeric(frame["c_rate_total"], errors="coerce")
+    delivered = pd.to_datetime(frame["delivering_at"], unit="ms", utc=True, errors="coerce")
+    in_window = delivered.ge(start) & delivered.lt(finish)
+    frame = frame.loc[in_window & frame["c_rate_total"].gt(0) & frame["location_id"].notna()].copy()
+    frame["location_id"] = frame["location_id"].map(normalize_location_id)
+    frame["hour_from"] = delivered.loc[frame.index].dt.tz_convert("Europe/Moscow").dt.hour
+    rows = frame.groupby(["location_id", "hour_from"], as_index=False).agg(
+        orders_count=("c_rate_total", "size"),
+        payment_sum_kopecks=("c_rate_total", "sum"),
+    )
+    rows["sum_c_rate_total_rub"] = rows["payment_sum_kopecks"] / 100.0
+    rows["avg_c_rate_total_rub"] = rows["sum_c_rate_total_rub"] / rows["orders_count"]
+    rows["hour_to"] = (rows["hour_from"] + 1) % 24
+    rows["location_name"] = rows["location_id"].map(location_names or {}).fillna(rows["location_id"])
+    return rows[DATA_COLUMNS]
+
+
+def load_payment_rows(engine, start, finish, *, order_history_loader=None, location_names=None):
+    if order_history_loader is not None:
+        orders = order_history_loader(engine, _timestamp_to_ms(start), _timestamp_to_ms(finish))
+        return build_payment_rows(orders, start, finish, location_names)
     query = text(
         """
         SELECT
@@ -196,6 +219,7 @@ def build_payment_quality_audit(rows, metadata, forecast_start=None):
             },
             {"metric": "period_from", "value": metadata.get("period_from", "")},
             {"metric": "period_to", "value": metadata.get("period_to", "")},
+            {"metric": "source", "value": metadata.get("source", "payment_report")},
             {"metric": "future_data_leakage", "value": future_leakage},
         ]
     )

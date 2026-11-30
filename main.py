@@ -16,6 +16,8 @@ from week_model import forecast as orders_model
 from courier_model import main as courier_model
 from courier_model import business_reports
 from courier_model import recent_productivity
+from courier_model import hourly_order_profile
+from courier_model import delivery_duration_report
 from pipeline_service.settings import Settings
 from pipeline_service.storage import ResultStore
 
@@ -93,6 +95,8 @@ def run_pipeline(
                 history_cutoff - pd.Timedelta(days=settings.forecast_history_days),
                 history_cutoff - pd.Timedelta(days=courier_model.HISTORY_LOOKBACK_DAYS),
                 history_cutoff.normalize() - pd.Timedelta(days=recent_productivity.PRODUCTIVITY_LOOKBACK_DAYS),
+                history_cutoff.normalize() - pd.Timedelta(days=hourly_order_profile.HISTORY_DAYS),
+                history_cutoff - pd.Timedelta(days=delivery_duration_report.RECENT_HISTORY_DAYS),
             )
             shared_order_history = courier_model.load_order_vehicle_history(
                 engine,
@@ -139,7 +143,7 @@ def run_pipeline(
         else:
             print("[2/3] Calculating courier demand", flush=True)
             couriers = execute_stage("couriers", lambda: courier_model.run_courier_forecast(
-                orders, output_dir=output_dir / "courier", delivery_duration_path=settings.delivery_duration_path,
+                orders, output_dir=output_dir / "courier",
                 source_engine=source_engine, partner_mapping_path=settings.partner_mapping_path,
                 history_cutoff=history_cutoff, order_history_loader=load_order_history,
             ), lambda value: value.debug_frames or {
@@ -151,7 +155,7 @@ def run_pipeline(
                 couriers.forecast, output_dir=output_dir / "business", partner_order_audit=couriers.partner_order_audit,
                 actual_slots=couriers.actual_slots, use_actual_holdout=use_actual_holdout,
                 source_engine=source_engine, partner_mapping_path=settings.partner_mapping_path,
-                payment_report_path=settings.payment_report_path, delivery_hourly_path=settings.delivery_hourly_path,
+                delivery_hourly_rates=couriers.debug_frames.get("delivery_duration_by_planning_hour"),
                 history_cutoff=history_cutoff, order_history_loader=load_order_history,
             ), lambda value: value)
         summary = {"orders_rows": len(orders), "locations": int(orders.location_id.nunique()) if "location_id" in orders else 0,
@@ -182,7 +186,7 @@ def algorithm_snapshot():
     """Record the effective existing algorithm knobs, without DB credentials."""
     from courier_model import staffing_corridor, recent_productivity
     result = {}
-    for module in (courier_model, business_reports, staffing_corridor, recent_productivity):
+    for module in (courier_model, business_reports, staffing_corridor, recent_productivity, hourly_order_profile, delivery_duration_report):
         result[module.__name__] = {
             name: value for name, value in vars(module).items()
             if name.isupper() and not name.endswith(("URL", "PATH", "DIR", "COLUMNS", "IDS"))

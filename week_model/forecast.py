@@ -13,6 +13,7 @@ else:
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+LEGACY_LOCATION_SEGMENTS_PATH = SCRIPT_DIR / "legacy_location_segments.csv"
 OUTPUT_DIR = Path(os.getenv("WEEK_FORECAST_OUTPUT_DIR", SCRIPT_DIR / "res"))
 MODEL_ARTIFACT_PATH = Path(
     os.getenv(
@@ -55,6 +56,23 @@ def load_model_artifact(path):
         artifact = pickle.load(file)
     log_step("Loaded model artifact")
     return artifact
+
+
+def build_forecast_location_segments(grouped_orders_df):
+    """Use the archived category for known planning locations during inference."""
+    segments = wm.build_location_segments(grouped_orders_df)
+    archived = pd.read_csv(LEGACY_LOCATION_SEGMENTS_PATH, dtype=str)
+    if (
+        archived[wm.LOCATION_COLUMN].isna().any()
+        or archived[wm.LOCATION_COLUMN].duplicated().any()
+        or not archived["segment"].isin(["low", "medium", "high", "mega"]).all()
+    ):
+        raise ValueError(f"Invalid archived categories in {LEGACY_LOCATION_SEGMENTS_PATH}")
+    overrides = segments[wm.LOCATION_COLUMN].astype(str).map(
+        archived.set_index(wm.LOCATION_COLUMN)["segment"]
+    )
+    segments["segment"] = overrides.fillna(segments["segment"])
+    return segments
 
 
 def expand_segment_grid_until(segment_df, finish_datetime):
@@ -277,7 +295,7 @@ def build_feature_frame_until_forecast(
     )
     if not active_locations:
         return pd.DataFrame({"segment_datetime": pd.DatetimeIndex([], tz=forecast_start.tz)})
-    location_segments = wm.build_location_segments(grouped_orders_df)
+    location_segments = build_forecast_location_segments(grouped_orders_df)
     log_step("Built location segments", location_segments)
     location_segment_map = dict(
         zip(location_segments[wm.LOCATION_COLUMN], location_segments["segment"])

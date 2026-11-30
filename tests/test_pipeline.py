@@ -18,7 +18,11 @@ class PipelineTests(unittest.TestCase):
         forecast = pd.DataFrame({"orders_prediction": [10.0]})
         actual = pd.DataFrame({"shift_overlap_hours": [3.0]})
         audit = pd.DataFrame({"orders_moved": [2.0]})
-        courier_result = cm.CourierRunResult(forecast, actual, audit, Path("unused"))
+        duration_rates = pd.DataFrame({"p70_minutes": [10.0]})
+        courier_result = cm.CourierRunResult(
+            forecast, actual, audit, Path("unused"),
+            {"delivery_duration_by_planning_hour": duration_rates},
+        )
         reports = {"business_shift_plan": pd.DataFrame({"slots_to_create": [1]})}
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(pipeline.orders_model, "run_forecast", return_value=orders) as first, \
@@ -31,6 +35,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIs(third.call_args.args[0], forecast)
         self.assertIs(third.call_args.kwargs["actual_slots"], actual)
         self.assertIs(third.call_args.kwargs["partner_order_audit"], audit)
+        self.assertIs(third.call_args.kwargs["delivery_hourly_rates"], duration_rates)
         self.assertIs(first.call_args.kwargs["source_engine"], second.call_args.kwargs["source_engine"])
         self.assertIs(first.call_args.kwargs["source_engine"], third.call_args.kwargs["source_engine"])
         self.assertFalse(third.call_args.kwargs["use_actual_holdout"])

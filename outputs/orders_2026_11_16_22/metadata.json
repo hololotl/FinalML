@@ -1,0 +1,116 @@
+{
+  "forecast_start": "2026-11-16 00:00:00+03:00",
+  "forecast_finish_exclusive": "2026-11-23 00:00:00+03:00",
+  "history_start": "2026-09-10 00:00:00+03:00",
+  "history_finish_exclusive": "2026-11-09 00:00:00+03:00",
+  "model_sha256": "69a0e6a16b68735d82259bed4f2dba1f671a14a64e62e700732e70fc8b4ff077",
+  "model_config": {
+    "use_log": false,
+    "allow_log_transform": false,
+    "iterations": 2000,
+    "learning_rate": 0.025,
+    "depth": 8,
+    "l2_leaf_reg": 7.0,
+    "subsample": 0.85,
+    "random_strength": 1.2,
+    "loss_function": "Tweedie:variance_power=1.5",
+    "eval_metric": "RMSE",
+    "peak_quantile": 0.97,
+    "peak_weight": 4.0,
+    "underpredict_weight": 1.5,
+    "underpredict_pairs": [
+      [
+        "mega",
+        "deep_night"
+      ],
+      [
+        "mega",
+        "opening"
+      ],
+      [
+        "mega",
+        "dinner"
+      ],
+      [
+        "medium",
+        "block_06_12"
+      ],
+      [
+        "medium",
+        "block_12_18"
+      ],
+      [
+        "medium",
+        "block_18_24"
+      ]
+    ],
+    "nonzero_segment_weights": {
+      "low": 2.5,
+      "medium": 1.15
+    },
+    "apply_zero_rule": true,
+    "zero_rule_threshold_by_segment": {
+      "low": 0.0,
+      "medium": 0.25
+    },
+    "round_predictions": false,
+    "use_calibration": true,
+    "calibration_clip": [
+      0.85,
+      1.25
+    ],
+    "calibration_segment_clips": {
+      "low": [
+        0.2,
+        1.5
+      ],
+      "medium": [
+        0.85,
+        1.35
+      ],
+      "high": [
+        0.9,
+        1.2
+      ],
+      "mega": [
+        0.9,
+        1.18
+      ]
+    },
+    "calibration_min_rows": 80,
+    "calibration_shrinkage": 250.0,
+    "od_wait": 140,
+    "feature_ablation": "no_location_and_seg",
+    "name": "exp06_tweedie15_no_location_and_seg"
+  },
+  "artifact_keys": [
+    "model_bundles",
+    "features",
+    "cat_features",
+    "config"
+  ],
+  "forecast_orders": 14840.632060288695,
+  "actual_orders_total": 14792,
+  "actual_orders_in_forecast": 14766,
+  "actual_orders_without_forecast": 26,
+  "forecast_locations": 59,
+  "rows": 1827,
+  "missing_locations": [
+    {
+      "location_id": "54",
+      "name": "Maroon"
+    },
+    {
+      "location_id": "25",
+      "name": "Весна Кофемания"
+    },
+    {
+      "location_id": "34",
+      "name": "Аркус Кофемания"
+    },
+    {
+      "location_id": "13",
+      "name": "Офис"
+    }
+  ]
+}
