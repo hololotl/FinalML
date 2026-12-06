@@ -220,8 +220,9 @@ Env defaults (business_reports / staffing_corridor):
 
 ## 8. `courier_model/recent_productivity.py`
 
-- Загрузка orders + schedule за lookback, productivity = orders / courier-hours.
-- Shrinkage к segment average, min courier-hours для доверия ячейке.
+- Загрузка orders + schedule за lookback. Перед суммированием сопоставляются одинаковые `(location_id, date, hour, vehicle_type)`: в производительность входят только заказы с записью о курьерах в этом же часе. Записанные часы без заказов учитываются как простой.
+- Заказы без расписания не удаляются из прогноза и профилей нагрузки. В `recent_productivity_table.csv` они отдельно отражены в `orders_without_staffing`; `orders` содержит только сопоставленные заказы, `source_orders` — все заказы соответствующей ячейки.
+- Shrinkage использует очищенную среднюю того же ресторана/транспорта/сегмента за все дни. Требуются минимум 4 courier-hours и `PRODUCTIVITY_MIN_OBSERVED_DATES=3` разные даты с расписанием. Для редкого типа дня берётся очищенная средняя за все дни; если недостаточно и общей истории, остаются slots предыдущего этапа. Источник оценки указан в `productivity_source`.
 - `apply_recent_productivity` перезаписывает `slots_needed`, суффикс в `slot_demand_source`: `+recent_productivity`.
 
 ---
