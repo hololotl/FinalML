@@ -153,16 +153,26 @@ def load_work_hours_df(engine):
     work_hours_df["location_id"] = work_hours_df["location_id"].astype(str)
     return work_hours_df
 
-def load_orders(engine, limit=None):
+def load_orders(engine, limit=None, *, start_ms=None, finish_ms=None):
     query = [
         f"SELECT {LOCATION_COLUMN}, {TIMESTAMP_COLUMN} FROM {TABLE_NAME}",
     ]
+    filters = []
+    params = {}
+    if start_ms is not None:
+        filters.append(f"{TIMESTAMP_COLUMN} >= :start_ms")
+        params["start_ms"] = start_ms
+    if finish_ms is not None:
+        filters.append(f"{TIMESTAMP_COLUMN} < :finish_ms")
+        params["finish_ms"] = finish_ms
+    if filters:
+        query.append("WHERE " + " AND ".join(filters))
     query.append(f"ORDER BY {TIMESTAMP_COLUMN} DESC")
     if limit:
         query.append(f"LIMIT {int(limit)}")
 
     sql = " ".join(query)
-    return pd.read_sql_query(text(sql), engine)
+    return pd.read_sql_query(text(sql), engine, params=params)
 
 def load_locations(engine):
     sql = "SELECT id AS location_id, name FROM locations"
@@ -668,6 +678,35 @@ def expand_segment_grid(segment_df):
 
     return merged
 
+def seasonal_mean_2_5_weeks(df):
+    """Mean orders in the same calendar segment 14/21/28/35 days earlier.
+
+    Ignore unavailable or closed history; observed zero demand counts as zero.
+    Calendar lookups keep missing dates from shifting the weekday alignment.
+    """
+    dates = pd.to_datetime(df["date"])
+    keys = [LOCATION_COLUMN, "date", "time_segment"]
+    indexed = df.assign(date=dates).set_index(keys)
+    history = indexed["orders_count"].where(indexed["open_hours"] > 0)
+    lags = []
+    for days in (14, 21, 28, 35):
+        index = pd.MultiIndex.from_arrays(
+            [df[LOCATION_COLUMN], dates - pd.Timedelta(days=days), df["time_segment"]],
+            names=keys,
+        )
+        lags.append(history.reindex(index).to_numpy())
+    return pd.DataFrame(np.column_stack(lags), index=df.index).mean(axis=1).fillna(0.0)
+
+
+def active_planning_locations(orders_df, forecast_start, lookback_days=30):
+    """Orders must already use planning IDs; activity is known before forecast."""
+    start = pd.Timestamp(forecast_start)
+    recent = orders_df[TIMESTAMP_COLUMN].between(
+        start - pd.Timedelta(days=lookback_days), start, inclusive="left"
+    )
+    return set(orders_df.loc[recent, LOCATION_COLUMN].astype(str))
+
+
 def create_segment_features(df):
     df = df.copy()
 
@@ -679,6 +718,7 @@ def create_segment_features(df):
     )
 
     df["open_orders"] = df["orders_count"].where(df["open_hours"] > 0)
+    df["seasonal_mean_2_5_weeks"] = seasonal_mean_2_5_weeks(df)
 
     df["lag_1seg"] = (
         df.groupby(LOCATION_COLUMN)["open_orders"]
@@ -1021,6 +1061,7 @@ def build_feature_matrix(df):
 
         # Two-week-ahead safe historical anchor.
         "lag_112seg",
+        "seasonal_mean_2_5_weeks",
 
         # Schedule-only shifted features are known for future dates.
         "prev_open_1seg",

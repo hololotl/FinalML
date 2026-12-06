@@ -43,9 +43,12 @@ catboost_info/
 **/catboost_info/
 
 # --- week_model generated outputs ---
+pipeline_runs/
 week_model/res/*.csv
 week_model/res/*.pkl
 week_model/res/*.json
+week_model/res/baseline_before_*/
+week_model/res/seasonal_mean_*/
 
 # --- courier_model generated outputs ---
 courier_model/res/business_reports/

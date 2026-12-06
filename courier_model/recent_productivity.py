@@ -1,11 +1,13 @@
 """Convert forecast orders to courier slots with recently observed productivity.
 
-For each (planning location, vehicle, day type, hour) we measure how many
+For each (planning location, vehicle, day type, time_segment) we measure how many
 orders one courier on shift handled during the last weeks:
 
     productivity = orders delivered / couriers on shift
 
 Thin cells are shrunk towards the same location/vehicle/time_segment average.
+Orders enter productivity only when the same location, date, hour and vehicle
+has recorded staffing. Staffed hours without orders count as idle time.
 Needed slots are then ``forecast orders / productivity``. The order forecast
 stays the driver (more orders -> more couriers); the fact only provides the
 conversion rate. Cells without usable recent data keep the model slots.
@@ -38,12 +40,26 @@ PRODUCTIVITY_MAX = float(os.getenv("RECENT_PRODUCTIVITY_MAX", "12"))
 SLOT_CEIL_TOLERANCE = float(os.getenv("SLOT_CEIL_TOLERANCE", "0.7"))
 # Cells with fewer observed courier-hours fall back to the model slots.
 MIN_COURIER_HOURS = float(os.getenv("PRODUCTIVITY_MIN_COURIER_HOURS", "4"))
+# A single staffed date must not define a weekday/weekend conversion rate.
+MIN_OBSERVED_DATES = int(os.getenv("PRODUCTIVITY_MIN_OBSERVED_DATES", "3"))
+
+PRODUCTIVITY_COLUMNS = [
+    "location_id", "vehicle_type", "time_segment", "day_type", "productivity",
+    "orders", "courier_hours", "observed_dates", "observed_hour_cells",
+    "source_orders", "orders_without_staffing", "overall_orders",
+    "overall_courier_hours", "overall_observed_dates", "productivity_source",
+]
 
 
-def load_recent_orders_by_hour(forecast_start, location_to_planning):
-    start, finish = sc.lookback_window(forecast_start, PRODUCTIVITY_LOOKBACK_DAYS)
-    engine = cm.build_engine()
-    orders = cm.load_order_vehicle_history(
+def load_recent_orders_by_hour(
+    forecast_start, location_to_planning, *, source_engine=None, order_history_loader=None,
+    lookback_days=None,
+):
+    lookback_days = PRODUCTIVITY_LOOKBACK_DAYS if lookback_days is None else lookback_days
+    start, finish = sc.lookback_window(forecast_start, lookback_days)
+    engine = cm.build_engine() if source_engine is None else source_engine
+    load_history = cm.load_order_vehicle_history if order_history_loader is None else order_history_loader
+    orders = load_history(
         engine,
         cm.datetime_to_ms(start),
         cm.datetime_to_ms(finish),
@@ -69,42 +85,78 @@ def load_recent_orders_by_hour(forecast_start, location_to_planning):
 
 
 def build_productivity_table(orders_hourly, couriers_hourly, hour_segments, lookback_dates):
-    """Productivity per (location, vehicle, day type, time_segment).
+    """Estimate productivity from orders and staffing in the SAME hourly cells.
 
-    Day-type cells are shrunk towards the all-days value of the same
-    location/vehicle/time_segment. Segment level (not hour level) keeps the hourly
-    demand smooth, like the model's own slot demand.
+    Sparse order counts are joined to staffed hours before any period-level
+    aggregation. Unstaffed orders are audited, not used as evidence of speed.
+    Reliable day types are shrunk towards the cleaned all-days estimate. Thin
+    day types use that estimate directly. If it is also thin, keep model slots.
     """
     dates = pd.DatetimeIndex(lookback_dates)
+    if dates.tz is not None:
+        dates = dates.tz_convert("Europe/Moscow").tz_localize(None)
+    dates = dates.normalize().unique()
+    if dates.empty or hour_segments.empty:
+        return pd.DataFrame(columns=PRODUCTIVITY_COLUMNS)
     date_day_type = pd.Series(sc.day_type_of(dates), index=dates)
-
-    def tag(frame):
-        frame = frame.copy()
-        frame["location_id"] = frame["location_id"].astype(str)
-        frame["day_type"] = frame["date"].map(date_day_type)
-        return frame.merge(hour_segments, on=["location_id", "hour"], how="inner")
-
-    orders = tag(orders_hourly)
-    couriers = tag(couriers_hourly)
+    hour_keys = ["location_id", "date", "hour", "vehicle_type"]
     keys = ["location_id", "vehicle_type", "time_segment"]
-    by_day = (
-        orders.groupby(keys + ["day_type"])["orders"].sum().rename("orders").to_frame()
-        .join(
-            couriers.groupby(keys + ["day_type"])["couriers"].sum().rename("courier_hours"),
-            how="outer",
-        )
-        .fillna(0.0)
-        .reset_index()
+    group_keys = keys + ["day_type"]
+
+    def normalize(frame, value):
+        if frame is None or frame.empty:
+            return pd.DataFrame(columns=hour_keys + [value])
+        frame = frame[hour_keys + [value]].copy()
+        frame["location_id"] = frame["location_id"].map(cm.normalize_location_id)
+        day = pd.to_datetime(frame["date"])
+        if day.dt.tz is not None:
+            day = day.dt.tz_convert("Europe/Moscow").dt.tz_localize(None)
+        frame["date"] = day.dt.normalize()
+        frame["hour"] = frame["hour"].astype(int)
+        frame = frame.loc[frame["date"].isin(dates)]
+        return frame.groupby(hour_keys, as_index=False)[value].sum()
+
+    orders = normalize(orders_hourly, "orders")
+    couriers = normalize(couriers_hourly, "couriers")
+    if orders.empty and couriers.empty:
+        return pd.DataFrame(columns=PRODUCTIVITY_COLUMNS)
+    observations = orders.merge(couriers, on=hour_keys, how="outer", validate="one_to_one")
+    observations[["orders", "couriers"]] = observations[["orders", "couriers"]].fillna(0.0)
+    segments = hour_segments[["location_id", "hour", "time_segment"]].copy()
+    segments["location_id"] = segments["location_id"].map(cm.normalize_location_id)
+    segments["hour"] = segments["hour"].astype(int)
+    segments = segments.drop_duplicates()
+    observations = observations.merge(segments, on=["location_id", "hour"], how="inner", validate="many_to_one")
+    if observations.empty:
+        return pd.DataFrame(columns=PRODUCTIVITY_COLUMNS)
+    observations["day_type"] = observations["date"].map(date_day_type)
+    staffed = observations["couriers"] > 0
+    observations["matched_orders"] = observations["orders"].where(staffed, 0.0)
+    observations["orders_without_staffing"] = observations["orders"].where(~staffed, 0.0)
+    observations["observed_date"] = observations["date"].where(staffed)
+    observations["observed_hour_cell"] = staffed.astype(int)
+    totals = observations.groupby(group_keys, as_index=False).agg(
+        orders=("matched_orders", "sum"), courier_hours=("couriers", "sum"),
+        observed_dates=("observed_date", "nunique"), observed_hour_cells=("observed_hour_cell", "sum"),
+        source_orders=("orders", "sum"), orders_without_staffing=("orders_without_staffing", "sum"),
     )
-    overall = by_day.groupby(keys, as_index=False)[["orders", "courier_hours"]].sum()
+    # Include absent day types so a clean all-days prior can cover them too.
+    by_day = observations[keys].drop_duplicates().merge(
+        pd.DataFrame({"day_type": pd.unique(date_day_type)}), how="cross",
+    ).merge(totals, on=group_keys, how="left", validate="one_to_one")
+    numeric = ["orders", "courier_hours", "observed_dates", "observed_hour_cells", "source_orders", "orders_without_staffing"]
+    by_day[numeric] = by_day[numeric].fillna(0.0)
+    # Weekday and weekend dates are disjoint, so their date counts add exactly.
+    overall = by_day.groupby(keys, as_index=False)[["orders", "courier_hours", "observed_dates"]].sum()
     overall["overall_productivity"] = np.where(
         overall["courier_hours"] > 0,
         overall["orders"] / overall["courier_hours"].replace(0, np.nan),
         np.nan,
     )
     table = by_day.merge(
-        overall[keys + ["overall_productivity", "courier_hours"]].rename(
-            columns={"courier_hours": "overall_courier_hours"}
+        overall.rename(
+            columns={"orders": "overall_orders", "courier_hours": "overall_courier_hours",
+                     "observed_dates": "overall_observed_dates"}
         ),
         on=keys,
         how="left",
@@ -112,16 +164,22 @@ def build_productivity_table(orders_hourly, couriers_hourly, hour_segments, look
     k = PRODUCTIVITY_SHRINK_COURIER_HOURS
     prior = table["overall_productivity"]
     shrunk = (table["orders"] + k * prior) / (table["courier_hours"] + k)
-    own = table["orders"] / table["courier_hours"].replace(0, np.nan)
-    table["productivity"] = shrunk.where(prior.notna(), own).clip(
-        PRODUCTIVITY_MIN, PRODUCTIVITY_MAX
+    overall_usable = (
+        table["overall_courier_hours"].ge(MIN_COURIER_HOURS)
+        & table["overall_observed_dates"].ge(MIN_OBSERVED_DATES)
+        & prior.notna()
     )
-    table.loc[table["overall_courier_hours"].fillna(0) < MIN_COURIER_HOURS, "productivity"] = np.nan
-    return table[keys + ["day_type", "productivity", "orders", "courier_hours"]]
+    day_usable = table["courier_hours"].ge(MIN_COURIER_HOURS) & table["observed_dates"].ge(MIN_OBSERVED_DATES)
+    table["productivity"] = shrunk.where(day_usable, prior).where(overall_usable).clip(PRODUCTIVITY_MIN, PRODUCTIVITY_MAX)
+    table["productivity_source"] = np.select(
+        [overall_usable & day_usable, overall_usable],
+        ["day_type_smoothed", "location_all_days"], default="model_fallback",
+    )
+    return table[PRODUCTIVITY_COLUMNS]
 
 
 def apply_recent_productivity(hourly_df, table):
-    """Replace ``slots_needed`` by mean hourly orders / recent productivity per segment."""
+    """Replace ``slots_needed`` by each hour's orders / recent segment productivity."""
     if hourly_df.empty or table is None or table.empty:
         return hourly_df, pd.DataFrame()
     hourly = hourly_df.copy()
@@ -133,12 +191,8 @@ def apply_recent_productivity(hourly_df, table):
         on=["location_id", "vehicle_type", "time_segment", "_day_type"],
         how="left",
     )
-    positive = hourly["predicted_orders"].where(hourly["predicted_orders"] > 0)
-    mean_orders = positive.groupby(
-        [hourly["location_id"], hourly["date"], hourly["vehicle_type"], hourly["time_segment"]]
-    ).transform("mean")
     has = hourly["productivity"].notna()
-    need = mean_orders.fillna(0.0) / hourly["productivity"]
+    need = hourly["predicted_orders"].fillna(0.0).clip(lower=0) / hourly["productivity"]
     new_slots = np.ceil(need - SLOT_CEIL_TOLERANCE).clip(lower=0)
 
     original = hourly["slots_needed"].astype(int)

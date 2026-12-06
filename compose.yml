@@ -1,0 +1,47 @@
+name: finalml
+
+services:
+  api:
+    build: .
+    cpus: 8.0
+    mem_limit: 16g
+    env_file: .env
+    environment:
+      SOURCE_DB_URL: ${API_SOURCE_DB_URL:?Set API_SOURCE_DB_URL in .env}
+      RESULTS_DB_URL: ${API_RESULTS_DB_URL:?Set API_RESULTS_DB_URL in .env}
+      PIPELINE_OUTPUT_ROOT: /app/pipeline_runs
+    depends_on:
+      results-db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    user: "${API_UID:-1000}:${API_GID:-1000}"
+    volumes:
+      - ./pipeline_runs:/app/pipeline_runs
+
+  results-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${RESULTS_DB_NAME:-finalml_results}
+      POSTGRES_USER: ${RESULTS_DB_USER:-finalml}
+      POSTGRES_PASSWORD: ${RESULTS_DB_PASSWORD:?Set RESULTS_DB_PASSWORD in .env or the shell}
+    ports:
+      - "127.0.0.1:${RESULTS_DB_PORT:-1339}:5432"
+    volumes:
+      - results-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  results-postgres-data:

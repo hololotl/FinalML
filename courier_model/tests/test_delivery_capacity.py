@@ -6,9 +6,52 @@ import pandas as pd
 
 from courier_model import delivery_duration_report
 from courier_model import main as courier_main
+from courier_model.partner_grouping import load_partner_grouping
 
 
 class DeliveryCapacityTests(unittest.TestCase):
+    def test_recent_duration_uses_raw_partner_orders_and_known_completions(self):
+        start = pd.Timestamp("2026-10-19", tz="Europe/Moscow")
+        finish = pd.Timestamp("2026-11-16", tz="Europe/Moscow")
+        delivered = pd.Timestamp("2026-11-09 12:00", tz="Europe/Moscow")
+        starts = [delivered, delivered, start - pd.Timedelta(minutes=10),
+                  finish - pd.Timedelta(minutes=5), delivered, delivered]
+        ends = [delivered + pd.Timedelta(minutes=10), delivered + pd.Timedelta(minutes=30),
+                start + pd.Timedelta(minutes=10), finish + pd.Timedelta(minutes=5),
+                delivered - pd.Timedelta(minutes=5), delivered + pd.Timedelta(minutes=400)]
+        raw = pd.DataFrame({
+            "location_id": [482, 69, 69, 69, 69, 69],
+            "vehicle": [3, 0, 1, 1, 1, 1],
+            "delivering_at": [date.value // 1_000_000 for date in starts],
+            "finished_at": [date.value // 1_000_000 for date in ends],
+        })
+        reports = delivery_duration_report.build_recent_duration_reports(
+            raw, start, finish, load_partner_grouping(), {"69": "mega"},
+        )
+        segment = reports["delivery_duration_by_planning_time_segment"]
+        self.assertEqual(len(segment), 1)
+        self.assertEqual(segment.planning_location_id.iloc[0], "69")
+        self.assertEqual(segment.vehicle_type.iloc[0], "bike")
+        self.assertEqual(segment.orders_count.iloc[0], 2)
+        self.assertAlmostEqual(segment.p80_minutes.iloc[0], 26.0)
+        hourly = reports["delivery_duration_by_planning_hour"]
+        self.assertEqual(hourly.delivery_hour.iloc[0], 12)
+        self.assertAlmostEqual(hourly.p70_minutes.iloc[0], 24.0)
+        quality = dict(reports["delivery_duration_data_quality"][["metric", "value"]].values)
+        self.assertEqual(quality["unfinished_at_cutoff"], 1)
+        self.assertEqual(quality["history_finish"], str(finish))
+
+    def test_empty_recent_duration_history_keeps_reports_usable(self):
+        start = pd.Timestamp("2026-10-19", tz="Europe/Moscow")
+        raw = pd.DataFrame(columns=["location_id", "vehicle", "delivering_at", "finished_at"])
+        reports = delivery_duration_report.build_recent_duration_reports(
+            raw, start, start + pd.Timedelta(days=28), load_partner_grouping(), {},
+        )
+        segment = reports["delivery_duration_by_planning_time_segment"]
+        self.assertTrue(segment.empty)
+        self.assertIn("p80_minutes", segment.columns)
+        self.assertTrue(all(frame.empty for frame in courier_main.build_cycle_time_tables(segment)))
+
     def test_cycle_time_wins_before_single_safety_rounding(self):
         with patch.object(courier_main, "SAFETY_BUFFER", 1.15):
             (

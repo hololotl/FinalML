@@ -36,7 +36,7 @@ class BusinessReportTests(unittest.TestCase):
         self.assertEqual(rows.iloc[0]["location_id"], "1")
         self.assertEqual(rows.iloc[0]["orders_count"], 2)
 
-    def test_hourly_expansion_uses_historical_order_profile(self):
+    def test_payment_counts_do_not_control_hourly_order_distribution(self):
         forecast = pd.DataFrame(
             [
                 {
@@ -71,10 +71,7 @@ class BusinessReportTests(unittest.TestCase):
         auto = hourly[hourly["vehicle_type"] == "auto"]
 
         self.assertAlmostEqual(auto["predicted_orders"].sum(), 12.0)
-        self.assertGreater(
-            auto.loc[auto["hour"] == 12, "predicted_orders"].iloc[0],
-            auto.loc[auto["hour"] == 13, "predicted_orders"].iloc[0],
-        )
+        self.assertTrue(np.allclose(auto["predicted_orders"], 2.0))
         self.assertAlmostEqual(
             auto["predicted_earning_pool_rub"].sum(),
             3600.0,
@@ -229,6 +226,45 @@ class BusinessReportTests(unittest.TestCase):
         metrics = dict(zip(validation["metric"], validation["value"]))
         self.assertEqual(metrics["coverage_shortfall_courier_hours"], 0)
 
+    def test_long_shift_limit_applies_to_suburban_locations_and_exceptions(self):
+        hourly = pd.DataFrame([
+            {"location_id": location, "date": "2026-11-23", "hour": hour,
+             "segment": "medium", "vehicle_type": "auto", "slots_needed": 1,
+             "predicted_orders": 2.0, "predicted_earning_pool_rub": 500.0}
+            for location, hours in [("city", range(8, 21)), ("long", range(8, 21)),
+                                    ("full", range(8, 23)), ("peak", range(12, 16)),
+                                    ("9", range(8, 21))]  # Кинки
+            for hour in hours
+        ])
+        windows = {(location, 0): [(8, 23)] for location in hourly.location_id.unique()}
+        outside = {"long", "full", "peak"}
+        plan = business_reports.build_business_shift_plan(
+            hourly, windows, {}, outside_mkad_locations=outside,
+        )
+        lengths = plan.groupby("location_id").shift_hours.agg(lambda h: sorted(h))
+        self.assertEqual(lengths["city"], [6, 7])
+        self.assertEqual(lengths["long"], [13])
+        self.assertEqual(lengths["full"], [3, 12])
+        self.assertEqual(lengths["peak"], [4])
+        self.assertEqual(lengths["9"], [13])
+        validation = business_reports.build_control_week_validation(
+            hourly, plan, windows, {}, outside_mkad_locations=outside,
+        )
+        metrics = validation.set_index("metric").value
+        self.assertEqual(metrics["coverage_shortfall_courier_hours"], 0)
+        self.assertEqual(metrics["shifts_over_location_limit"], 0)
+        self.assertEqual(metrics["all_shifts_over_12h"], 2)
+        _, accepted = business_reports.build_courier_hour_calibration_comparison(
+            None, plan, {"auto": 0, "bike": 0}, validation,
+        )
+        self.assertTrue(accepted)
+        city_limits = business_reports.build_control_week_validation(hourly, plan, windows, {})
+        self.assertEqual(city_limits.set_index("metric").value["shifts_over_location_limit"], 1)
+        _, accepted = business_reports.build_courier_hour_calibration_comparison(
+            None, plan, {"auto": 0, "bike": 0}, city_limits,
+        )
+        self.assertFalse(accepted)
+
     def test_calibration_gate_accepts_closer_candidate_with_full_coverage(self):
         baseline = pd.DataFrame(
             [{"vehicle_type": "auto", "shift_hours": 10, "slots_to_create": 2}]
@@ -287,28 +323,65 @@ class BusinessReportTests(unittest.TestCase):
         start, finish = business_reports.snap_interval_to_planning_hours(8.0, 22.5)
         self.assertEqual((start, finish), (8.0, 23.0))
 
-    def test_window_is_extended_only_by_reliable_courier_presence(self):
-        lookup = {("1", 0): [(8.0, 23.0)], ("2", 0): []}
-        presence = pd.DataFrame(
-            [
-                # reliable: couriers on 3 of 4 Mondays at 07:00
-                {"location_id": "1", "weekday": 0, "hour": 7, "days_present": 3, "days_total": 4, "day_share": 0.75},
-                # not reliable: a single Monday
-                {"location_id": "1", "weekday": 0, "hour": 6, "days_present": 1, "days_total": 4, "day_share": 0.25},
-                # already inside the declared window
-                {"location_id": "1", "weekday": 0, "hour": 10, "days_present": 4, "days_total": 4, "day_share": 1.0},
-                # no declared window (unrestricted) -> must stay untouched
-                {"location_id": "2", "weekday": 0, "hour": 7, "days_present": 4, "days_total": 4, "day_share": 1.0},
-            ]
+    def test_shift_respects_declared_closing_time_and_closed_day(self):
+        hours = pd.DataFrame([
+            ("115", 0, True, 18, 30, 22, 30),
+            ("115", 1, False, 18, 30, 22, 30),
+        ], columns=[
+            "location_id", "weekday", "working", "start_hour", "start_minutes",
+            "finish_hour", "finish_minutes",
+        ])
+        exact = business_reports.build_work_interval_lookup(hours)
+        hourly = pd.DataFrame([
+            {
+                "location_id": "115", "date": date, "hour": hour,
+                "segment": "medium", "vehicle_type": "auto",
+                "slots_needed": 1, "predicted_orders": 1.0,
+            }
+            for date in ("2026-07-20", "2026-07-21")
+            for hour in range(17, 24)
+        ])
+        plan = business_reports.build_business_shift_plan(
+            hourly, business_reports.snap_work_interval_lookup(exact), {}, exact
         )
-        extended, audit = (
-            business_reports.extend_work_interval_lookup_with_courier_presence(
-                lookup, presence, min_day_share=0.5
-            )
+        self.assertEqual(plan["date"].tolist(), ["2026-07-20"])
+        self.assertEqual(plan["shift_start"].tolist(), ["18:30"])
+        self.assertEqual(plan["shift_finish"].tolist(), ["22:30"])
+
+    def test_staffing_minimum_only_raises_matching_open_hours(self):
+        forecast = pd.DataFrame([
+            {
+                "location_id": "14",
+                "segment_datetime": pd.Timestamp(date, tz="Europe/Moscow"),
+                "segment": "medium", "time_segment": "block_06_12",
+                "auto_order_prediction": 6.0, "bike_order_prediction": 0.0,
+                "auto_slots_needed": 3, "bike_slots_needed": 0,
+            }
+            for date in ("2026-11-27 06:00", "2026-11-28 06:00")
+        ])
+        hourly = business_reports.expand_to_hourly_demand(
+            forecast, None, work_interval_lookup={
+                ("14", 4): [(8, 12)], ("14", 5): [(10, 12)],
+            },
         )
-        self.assertEqual(extended[("1", 0)], [(7.0, 23.0)])
-        self.assertEqual(extended[("2", 0)], [])
-        self.assertEqual(audit["added_hour"].tolist(), [7])
+        result = business_reports.apply_minimum_staffing(hourly, {}, {})
+        saturday = result[result["date"].eq("2026-11-28")]
+        auto = saturday[saturday["vehicle_type"].eq("auto")]
+        bike = saturday[saturday["vehicle_type"].eq("bike")]
+        self.assertEqual(auto["hour"].tolist(), [10, 11])
+        self.assertEqual(auto["slots_needed"].tolist(), [5, 3])
+        self.assertEqual(bike["slots_needed"].tolist(), [0, 0])
+        self.assertTrue(result.loc[result["date"].eq("2026-11-27"), "staffing_minimum"].eq(0).all())
+
+        peak = hourly["date"].eq("2026-11-28") & hourly["hour"].eq(10) & hourly["vehicle_type"].eq("auto")
+        hourly.loc[peak, "slots_needed"] = 6
+        result = business_reports.apply_minimum_staffing(hourly, {}, {})
+        self.assertEqual(result.loc[peak, "slots_needed"].tolist(), [6])
+
+        result = business_reports.apply_minimum_staffing(
+            hourly, {"14": business_reports.cm.TRANSPORT_BIKE}, {}
+        )
+        self.assertTrue(result["staffing_minimum"].eq(0).all())
 
 
 if __name__ == "__main__":
