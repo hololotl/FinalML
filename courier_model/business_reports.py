@@ -21,6 +21,7 @@ try:
     from . import recent_productivity as rp
     from . import hourly_order_profile as hop
     from . import delivery_duration_report as dr
+    from . import shift_partition as sp
 except ImportError:
     import main as cm
     from partner_grouping import (
@@ -37,6 +38,7 @@ except ImportError:
     import recent_productivity as rp
     import hourly_order_profile as hop
     import delivery_duration_report as dr
+    import shift_partition as sp
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -55,6 +57,12 @@ BUSINESS_LAYER_FILL_GAPS = os.getenv("BUSINESS_LAYER_FILL_GAPS", "0") == "1"
 MAX_SHIFT_HOURS = int(os.getenv("MAX_SHIFT_HOURS", "12"))
 LONG_SHIFT_MAX_HOURS = 14
 LONG_SHIFT_PREFERRED_MIN_HOURS = 12
+# The draft keeps the former splitting policy. Its coverage is frozen before
+# the final joint partition replaces inconvenient short remainders.
+SHIFT_PARTITION_ENABLED = os.getenv("SHIFT_PARTITION_ENABLED", "1") == "1"
+SHIFT_PARTITION_MIN_HOURS = 4
+SHIFT_PARTITION_LONG_MIN_HOURS = 10
+SHIFT_PARTITION_TIME_LIMIT_SECONDS = 1.0
 # Temporary exceptions requested in dispatcher feedback.
 LONG_SHIFT_LOCATION_OVERRIDES = (
     "9",    # Кинки
@@ -2073,12 +2081,99 @@ def build_layered_shift_plan_for_group(
     return rows
 
 
+def _optimize_group_shift_partition(rows, group, open_intervals, *, long_shifts):
+    def minutes(value):
+        hour, minute = map(int, value.split(":"))
+        return hour * 60 + minute
+
+    original = [
+        (minutes(row["shift_start"]), minutes(row["shift_finish"]))
+        for row in rows for _ in range(int(row["slots_to_create"]))
+    ]
+    result = sp.optimize_partition(
+        original,
+        max_minutes=_location_shift_limit(long_shifts) * 60,
+        open_intervals=[(round(start * 60), round(finish * 60))
+                        for start, finish in (open_intervals or [])],
+        preferred_min_minutes=SHIFT_PARTITION_MIN_HOURS * 60,
+        preferred_long_minutes=SHIFT_PARTITION_LONG_MIN_HOURS * 60 if long_shifts else None,
+        time_limit_seconds=SHIFT_PARTITION_TIME_LIMIT_SECONDS,
+    )
+    before_quality = sp.partition_quality(original, SHIFT_PARTITION_MIN_HOURS * 60)
+    after_quality = sp.partition_quality(result.intervals, SHIFT_PARTITION_MIN_HOURS * 60)
+    audit = {
+        "status": result.status,
+        "shifts_before": len(original), "shifts_after": len(result.intervals),
+        "short_shifts_before": before_quality[0], "short_shifts_after": after_quality[0],
+        "prefer_long_shifts": long_shifts,
+        "long_shifts_before": sum(finish - start >= SHIFT_PARTITION_LONG_MIN_HOURS * 60
+                                  for start, finish in original),
+        "long_shifts_after": sum(finish - start >= SHIFT_PARTITION_LONG_MIN_HOURS * 60
+                                 for start, finish in result.intervals),
+        "courier_hours_before": sum(finish - start for start, finish in original) / 60,
+        "courier_hours_after": sum(finish - start for start, finish in result.intervals) / 60,
+        "coverage_difference_courier_minutes": int(np.abs(
+            sp.coverage_minutes(original) - sp.coverage_minutes(result.intervals)
+        ).sum()),
+        "optimization_seconds": result.elapsed_seconds,
+    }
+    if result.status != "optimized":
+        return rows, audit
+
+    demand, hourly_orders, hourly_earnings = build_hour_arrays(group)
+    coverage = sp.coverage_minutes(original)
+    minute_demand = np.repeat(demand, 60)
+    # Allocate the group's existing order/earning totals to the new shifts.
+    # Weight by the hourly profile and actual coverage, including partial hours.
+    active = (coverage > 0) & (minute_demand > 0)
+    divisor = np.maximum(coverage, 1)
+    order_weights = np.where(active, np.repeat(hourly_orders, 60) / divisor / 60, 0)
+    earning_weights = np.where(active, np.repeat(hourly_earnings, 60) / divisor / 60, 0)
+
+    def allocated_pool(field, weights):
+        total = sum(float(row[field]) * int(row["slots_to_create"]) for row in rows)
+        weight_total = float((weights * coverage).sum())
+        if weight_total == 0:
+            # A zero forecast can still have historical minimum staffing.
+            weights = np.where(coverage > 0, 1.0, 0.0)
+            weight_total = float((weights * coverage).sum())
+        return weights * (total / weight_total) if weight_total else weights
+
+    order_pool = allocated_pool("assigned_predicted_orders", order_weights)
+    earning_pool = allocated_pool("predicted_shift_earnings_rub", earning_weights)
+    need_share = np.minimum(minute_demand, coverage) / divisor
+    rebuilt = []
+    for start, finish in result.intervals:
+        duration = (finish - start) / 60
+        covered = float(need_share[start:finish].sum() / 60)
+        assigned_orders = float(order_pool[start:finish].sum())
+        earnings = float(earning_pool[start:finish].sum())
+        rub_per_hour = earnings / duration
+        rebuilt.append({
+            "location_id": rows[0]["location_id"], "date": rows[0]["date"],
+            "segment": rows[0]["segment"], "vehicle_type": rows[0]["vehicle_type"],
+            "shift_template": "optimized_exact_coverage",
+            "shift_start": f"{start // 60:02d}:{start % 60:02d}",
+            "shift_finish": f"{finish // 60:02d}:{finish % 60:02d}",
+            "shift_hours": duration, "open_intervals": rows[0]["open_intervals"],
+            "slots_to_create": 1, "covered_need_hours": covered,
+            "template_hours": duration, "overcoverage_hours": duration - covered,
+            "covered_predicted_orders": float(np.repeat(hourly_orders, 60)[start:finish].sum() / 60),
+            "assigned_predicted_orders": assigned_orders,
+            "predicted_shift_earnings_rub": earnings,
+            "predicted_rub_per_hour": rub_per_hour,
+            "low_expected_income": bool(MIN_SHIFT_RUB_PER_HOUR > 0 and rub_per_hour < MIN_SHIFT_RUB_PER_HOUR),
+        })
+    return rebuilt, audit
+
+
 def build_business_shift_plan(
     hourly_df,
     work_interval_lookup,
     group_to_members,
     exact_interval_lookup=None,
     *, minimize_overcoverage=None, outside_mkad_locations=frozenset(),
+    partition_audit=None,
 ):
     """Build shifts on whole-hour windows (``work_interval_lookup``).
 
@@ -2118,6 +2213,18 @@ def build_business_shift_plan(
                     group_to_members,
                 ),
             )
+        if SHIFT_PARTITION_ENABLED and group_rows:
+            group_rows, audit = _optimize_group_shift_partition(
+                group_rows, group,
+                get_open_intervals(
+                    location_id, weekday,
+                    exact_interval_lookup if exact_interval_lookup is not None else work_interval_lookup,
+                    group_to_members,
+                ),
+                long_shifts=_allows_long_shifts(location_id, outside_mkad_locations),
+            )
+            if partition_audit is not None:
+                partition_audit.append(dict(zip(group_cols, key)) | audit)
         rows.extend(group_rows)
 
     if not rows:
@@ -3108,12 +3215,15 @@ def run_business_reports(
         ],
         ignore_index=True,
     )
+    candidate_partition_audit = []
+    baseline_partition_audit = []
     candidate_shift_plan = build_business_shift_plan(
         hourly_df,
         work_interval_lookup,
         group_to_members,
         exact_interval_lookup,
         outside_mkad_locations=outside_mkad_locations,
+        partition_audit=candidate_partition_audit,
     )
     if candidate_shift_plan.empty:
         raise RuntimeError("No business shift rows were generated.")
@@ -3146,6 +3256,7 @@ def run_business_reports(
             exact_interval_lookup,
             minimize_overcoverage=False,
             outside_mkad_locations=outside_mkad_locations,
+            partition_audit=baseline_partition_audit,
         )
 
     if use_actual_holdout:
@@ -3164,10 +3275,12 @@ def run_business_reports(
     )
     if candidate_accepted or baseline_shift_plan is None:
         shift_plan = candidate_shift_plan
+        partition_audit = candidate_partition_audit
     else:
         forecast_df = baseline_forecast
         hourly_df = baseline_hourly
         shift_plan = baseline_shift_plan
+        partition_audit = baseline_partition_audit
     shift_plan = attach_shift_delivery_p70(shift_plan, hourly_df)
 
     reports = build_reports(
@@ -3186,6 +3299,7 @@ def run_business_reports(
         location_name_map,
     )
     reports["shift_earnings_audit"] = build_shift_earnings_audit(shift_plan)
+    reports["shift_partition_audit"] = pd.DataFrame(partition_audit)
     reports["payment_input_quality_audit"] = payment_quality_audit
     reports["recent_payment_rates"] = payment_rates
     reports["hourly_order_profile_audit"] = pd.DataFrame(profile_audit).assign(

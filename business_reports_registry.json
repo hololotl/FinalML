@@ -1,0 +1,98 @@
+{
+  "verified_at": "2026-12-16T16:05:48.977952+03:00",
+  "status_basis": "Пользователь указал эти Google-таблицы как отчёты, отправленные бизнесу; локальные файлы сопоставлены по содержимому. Дата отправки неизвестна.",
+  "reports": [
+    {
+      "status": "sent_to_business_user_confirmed",
+      "period_start": "2026-12-21",
+      "period_finish_inclusive": "2026-12-27",
+      "google_url": "https://docs.google.com/spreadsheets/d/1xHvAO-xY_OXmZdgvwrRFk9nzHMY_8u9nAhuNkn4haHw/edit",
+      "local_report": "pipeline_runs/2026_12_21_2026_12_28/run_20261214_151133_652045/business/business_shift_plan_simple.csv",
+      "run_id": "b6c74a7c-bab6-4d24-b2f9-273a27a32328",
+      "rows": 1271,
+      "slots": 1400,
+      "courier_hours": 12174.0,
+      "predicted_orders": 17188.9188336562,
+      "local_file_sha256": "9da26501e1f8db7c7c869ed561d5badcf65fcc107bbf41bff6b45fcf5e9e7bc5",
+      "google_csv_sha256": "c3d076fa833680252b16ffdebb84fddb8af271b2751270ed017263b39876a410",
+      "verification": {
+        "matched_rows": 1271,
+        "shared_columns_compared": [
+          "ID ресторана",
+          "Название ресторана",
+          "Группа",
+          "Дата",
+          "Сегмент",
+          "Тип транспорта",
+          "Начало смены",
+          "Конец смены",
+          "Длительность смены, ч",
+          "Часы работы ресторана",
+          "Слотов создать",
+          "Заказов за смену, прогноз",
+          "Средняя оплата за заказ, ₽",
+          "P70 доставки на заказ, мин",
+          "Пик заказов в час",
+          "Час пика",
+          "Макс. курьеров в смене",
+          "Прогноз заработка за смену, ₽",
+          "Прогноз, ₽/час"
+        ],
+        "all_common_values_match": true,
+        "normalization": "Форматы времени 8:00/08:00 и записи чисел 08.07/8.07 приводятся к единому виду; строки сравниваются с учётом повторов.",
+        "omitted_google_columns": [
+          "Источник расчёта потребности",
+          "Низкий ожидаемый доход",
+          "Поглощённые заказы партнёров",
+          "Поглощённые партнёры"
+        ]
+      }
+    },
+    {
+      "status": "sent_to_business_user_confirmed",
+      "period_start": "2026-12-14",
+      "period_finish_inclusive": "2026-12-20",
+      "google_url": "https://docs.google.com/spreadsheets/d/14R7J440BzUjMypk8wxIVhO85EA_TWZjOF2vZrUFCEJo/edit",
+      "local_report": "pipeline_runs/2026_12_14_2026_12_21/run_20261207_155434_954167/business/business_shift_plan_simple.csv",
+      "run_id": "d3a4a0d1-2c99-4715-b760-074c7262e9a5",
+      "rows": 1283,
+      "slots": 1432,
+      "courier_hours": 12311.0,
+      "predicted_orders": 16863.51561361159,
+      "local_file_sha256": "857e97906fe3837cf9ce918c7315ca6bee0d9dc3242f3a0e88ba3a0454fdb586",
+      "google_csv_sha256": "ff9373cb22654549acd1d8cbda300127127e6c777360717f3ac7a2e1092833d8",
+      "verification": {
+        "matched_rows": 1283,
+        "shared_columns_compared": [
+          "ID ресторана",
+          "Название ресторана",
+          "Группа",
+          "Дата",
+          "Сегмент",
+          "Тип транспорта",
+          "Начало смены",
+          "Конец смены",
+          "Длительность смены, ч",
+          "Часы работы ресторана",
+          "Слотов создать",
+          "Заказов за смену, прогноз",
+          "Средняя оплата за заказ, ₽",
+          "P70 доставки на заказ, мин",
+          "Пик заказов в час",
+          "Час пика",
+          "Макс. курьеров в смене",
+          "Прогноз заработка за смену, ₽",
+          "Прогноз, ₽/час"
+        ],
+        "all_common_values_match": true,
+        "normalization": "Форматы времени 8:00/08:00 и записи чисел 08.07/8.07 приводятся к единому виду; строки сравниваются с учётом повторов.",
+        "omitted_google_columns": [
+          "Источник расчёта потребности",
+          "Низкий ожидаемый доход",
+          "Поглощённые заказы партнёров",
+          "Поглощённые партнёры"
+        ]
+      }
+    }
+  ]
+}

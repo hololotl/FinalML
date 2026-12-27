@@ -244,7 +244,7 @@ class BusinessReportTests(unittest.TestCase):
         lengths = plan.groupby("location_id").shift_hours.agg(lambda h: sorted(h))
         self.assertEqual(lengths["city"], [6, 7])
         self.assertEqual(lengths["long"], [13])
-        self.assertEqual(lengths["full"], [3, 12])
+        self.assertEqual(lengths["full"], [4, 11])
         self.assertEqual(lengths["peak"], [4])
         self.assertEqual(lengths["9"], [13])
         validation = business_reports.build_control_week_validation(

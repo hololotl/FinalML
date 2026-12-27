@@ -1,0 +1,423 @@
+{
+  "source": "local coffee_tables_16_12_2026.dump; snapshot through 2026-12-16 15:34 MSK",
+  "method": {
+    "unit": "one courier place; transport/date/location fixed for matching",
+    "steps": [
+      "exact interval places",
+      "joint maximum-resource exact contiguous merges/splits",
+      "one-to-one overlapping interval match with IoU >= 0.5, maximum overlap",
+      "unmatched source/target places"
+    ],
+    "limitations": "No edit history ties published rows to proposed slots. Merge/split/move categories are inferred, not proof of actual editing actions. Removed/added means unmatched after this deterministic procedure. DB plans are a snapshot, not completed shifts or optimal demand.",
+    "zero_rows": "Rows with zero demand in both vehicle groups are not active shifts.",
+    "plans": "Confirmed sent-to-business local reports from business_reports_registry.json, SHA256 verified."
+  },
+  "weeks": [
+    {
+      "week": "2026-12-14",
+      "finish": "2026-12-20",
+      "plan": {
+        "shifts": 1432,
+        "courier_hours": 12311.0,
+        "under4": 67,
+        "up_to1": 41,
+        "4_to_under8": 450,
+        "10_to14": 531,
+        "12_to14": 340,
+        "over14": 0,
+        "mean_hours": 8.597067039106145
+      },
+      "db": {
+        "shifts": 1306,
+        "courier_hours": 12398.5,
+        "under4": 162,
+        "up_to1": 21,
+        "4_to_under8": 172,
+        "10_to14": 692,
+        "12_to14": 567,
+        "over14": 37,
+        "mean_hours": 9.493491577335375
+      },
+      "exact_places": 346,
+      "exact_percent": 24.162011173184357,
+      "categories": {
+        "added_unmatched": {
+          "operations": 220,
+          "old_shifts": 0,
+          "new_shifts": 220
+        },
+        "extended": {
+          "operations": 402,
+          "old_shifts": 402,
+          "new_shifts": 402
+        },
+        "merge": {
+          "operations": 49,
+          "old_shifts": 98,
+          "new_shifts": 49
+        },
+        "moved_and_resized": {
+          "operations": 81,
+          "old_shifts": 81,
+          "new_shifts": 81
+        },
+        "removed_unmatched": {
+          "operations": 318,
+          "old_shifts": 318,
+          "new_shifts": 0
+        },
+        "shifted_same_duration": {
+          "operations": 20,
+          "old_shifts": 20,
+          "new_shifts": 20
+        },
+        "shortened": {
+          "operations": 151,
+          "old_shifts": 151,
+          "new_shifts": 151
+        },
+        "split": {
+          "operations": 16,
+          "old_shifts": 16,
+          "new_shifts": 37
+        },
+        "unchanged": {
+          "operations": 346,
+          "old_shifts": 346,
+          "new_shifts": 346
+        }
+      },
+      "coverage": {
+        "planned_hours": 12311.0,
+        "db_hours": 12398.5,
+        "kept_hours": 10666.5,
+        "removed_hours": 1644.5,
+        "added_hours": 1732.0,
+        "kept_percent": 86.64202745512144,
+        "changed_minute_cells": 155640
+      },
+      "coverage_common_locations": {
+        "planned_hours": 11571.5,
+        "db_hours": 12390.5,
+        "kept_hours": 10666.5,
+        "removed_hours": 905.0,
+        "added_hours": 1724.0,
+        "kept_percent": 92.17906062308258,
+        "changed_minute_cells": 125940
+      },
+      "fully_equal_interval_vehicle_groups": 210,
+      "places_in_fully_equal_interval_vehicle_groups": 237,
+      "same_interval_quantity_changes": 95,
+      "quantity_added_same_intervals": 67,
+      "quantity_removed_same_intervals": 42,
+      "plan_locations": 44,
+      "db_locations": 39,
+      "missing_locations": [
+        {
+          "id": "127",
+          "name": "БТ Покровка"
+        },
+        {
+          "id": "294",
+          "name": "Белое Солнце Пустыни"
+        },
+        {
+          "id": "37",
+          "name": "БТ Усачева"
+        },
+        {
+          "id": "38",
+          "name": "Нева"
+        },
+        {
+          "id": "595",
+          "name": "Rockets Валовая"
+        },
+        {
+          "id": "707",
+          "name": "Aquamarine"
+        }
+      ],
+      "added_locations": [
+        {
+          "id": "138",
+          "name": "БТ Таганка"
+        }
+      ],
+      "db_rows": 1030,
+      "zeroed_rows": 76,
+      "manually_marked_rows": 960,
+      "by_vehicle": {
+        "auto": {
+          "plan": {
+            "shifts": 864,
+            "courier_hours": 7691.0,
+            "under4": 63,
+            "up_to1": 41,
+            "4_to_under8": 235,
+            "10_to14": 413,
+            "12_to14": 266,
+            "over14": 0,
+            "mean_hours": 8.90162037037037
+          },
+          "db": {
+            "shifts": 888,
+            "courier_hours": 8245.0,
+            "under4": 146,
+            "up_to1": 20,
+            "4_to_under8": 80,
+            "10_to14": 491,
+            "12_to14": 400,
+            "over14": 15,
+            "mean_hours": 9.28490990990991
+          },
+          "coverage": {
+            "planned_hours": 7691.0,
+            "db_hours": 8245.0,
+            "kept_hours": 7019.5,
+            "removed_hours": 671.5,
+            "added_hours": 1225.5,
+            "kept_percent": 91.26901573267455,
+            "changed_minute_cells": 85740
+          }
+        },
+        "bike": {
+          "plan": {
+            "shifts": 568,
+            "courier_hours": 4620.0,
+            "under4": 4,
+            "up_to1": 0,
+            "4_to_under8": 215,
+            "10_to14": 118,
+            "12_to14": 74,
+            "over14": 0,
+            "mean_hours": 8.133802816901408
+          },
+          "db": {
+            "shifts": 418,
+            "courier_hours": 4153.5,
+            "under4": 16,
+            "up_to1": 1,
+            "4_to_under8": 92,
+            "10_to14": 201,
+            "12_to14": 167,
+            "over14": 22,
+            "mean_hours": 9.936602870813397
+          },
+          "coverage": {
+            "planned_hours": 4620.0,
+            "db_hours": 4153.5,
+            "kept_hours": 3647.0,
+            "removed_hours": 973.0,
+            "added_hours": 506.5,
+            "kept_percent": 78.93939393939394,
+            "changed_minute_cells": 69900
+          }
+        }
+      }
+    },
+    {
+      "week": "2026-12-21",
+      "finish": "2026-12-27",
+      "plan": {
+        "shifts": 1400,
+        "courier_hours": 12174.0,
+        "under4": 61,
+        "up_to1": 26,
+        "4_to_under8": 451,
+        "10_to14": 538,
+        "12_to14": 357,
+        "over14": 0,
+        "mean_hours": 8.695714285714285
+      },
+      "db": {
+        "shifts": 1357,
+        "courier_hours": 12917.5,
+        "under4": 209,
+        "up_to1": 15,
+        "4_to_under8": 167,
+        "10_to14": 737,
+        "12_to14": 594,
+        "over14": 67,
+        "mean_hours": 9.519159911569638
+      },
+      "exact_places": 275,
+      "exact_percent": 19.642857142857142,
+      "categories": {
+        "added_unmatched": {
+          "operations": 300,
+          "old_shifts": 0,
+          "new_shifts": 300
+        },
+        "extended": {
+          "operations": 399,
+          "old_shifts": 399,
+          "new_shifts": 399
+        },
+        "merge": {
+          "operations": 84,
+          "old_shifts": 168,
+          "new_shifts": 84
+        },
+        "moved_and_resized": {
+          "operations": 85,
+          "old_shifts": 85,
+          "new_shifts": 85
+        },
+        "removed_unmatched": {
+          "operations": 265,
+          "old_shifts": 265,
+          "new_shifts": 0
+        },
+        "shifted_same_duration": {
+          "operations": 26,
+          "old_shifts": 26,
+          "new_shifts": 26
+        },
+        "shortened": {
+          "operations": 176,
+          "old_shifts": 176,
+          "new_shifts": 176
+        },
+        "split": {
+          "operations": 6,
+          "old_shifts": 6,
+          "new_shifts": 12
+        },
+        "unchanged": {
+          "operations": 275,
+          "old_shifts": 275,
+          "new_shifts": 275
+        }
+      },
+      "coverage": {
+        "planned_hours": 12174.0,
+        "db_hours": 12917.5,
+        "kept_hours": 10761.5,
+        "removed_hours": 1412.5,
+        "added_hours": 2156.0,
+        "kept_percent": 88.39740430425496,
+        "changed_minute_cells": 154710
+      },
+      "coverage_common_locations": {
+        "planned_hours": 11610.5,
+        "db_hours": 12792.5,
+        "kept_hours": 10761.5,
+        "removed_hours": 849.0,
+        "added_hours": 2031.0,
+        "kept_percent": 92.68765341716549,
+        "changed_minute_cells": 128190
+      },
+      "fully_equal_interval_vehicle_groups": 189,
+      "places_in_fully_equal_interval_vehicle_groups": 212,
+      "same_interval_quantity_changes": 53,
+      "quantity_added_same_intervals": 45,
+      "quantity_removed_same_intervals": 16,
+      "plan_locations": 42,
+      "db_locations": 41,
+      "missing_locations": [
+        {
+          "id": "127",
+          "name": "БТ Покровка"
+        },
+        {
+          "id": "37",
+          "name": "БТ Усачева"
+        },
+        {
+          "id": "38",
+          "name": "Нева"
+        },
+        {
+          "id": "595",
+          "name": "Rockets Валовая"
+        }
+      ],
+      "added_locations": [
+        {
+          "id": "116",
+          "name": "Корнер Дмитровка"
+        },
+        {
+          "id": "139",
+          "name": "Клёво Усачева"
+        },
+        {
+          "id": "601",
+          "name": "OMA"
+        }
+      ],
+      "db_rows": 1049,
+      "zeroed_rows": 81,
+      "manually_marked_rows": 979,
+      "by_vehicle": {
+        "auto": {
+          "plan": {
+            "shifts": 840,
+            "courier_hours": 7633.5,
+            "under4": 55,
+            "up_to1": 26,
+            "4_to_under8": 222,
+            "10_to14": 420,
+            "12_to14": 275,
+            "over14": 0,
+            "mean_hours": 9.0875
+          },
+          "db": {
+            "shifts": 933,
+            "courier_hours": 8460.5,
+            "under4": 188,
+            "up_to1": 14,
+            "4_to_under8": 93,
+            "10_to14": 497,
+            "12_to14": 399,
+            "over14": 31,
+            "mean_hours": 9.068060021436228
+          },
+          "coverage": {
+            "planned_hours": 7633.5,
+            "db_hours": 8460.5,
+            "kept_hours": 7039.5,
+            "removed_hours": 594.0,
+            "added_hours": 1421.0,
+            "kept_percent": 92.21851051287089,
+            "changed_minute_cells": 84030
+          }
+        },
+        "bike": {
+          "plan": {
+            "shifts": 560,
+            "courier_hours": 4540.5,
+            "under4": 6,
+            "up_to1": 0,
+            "4_to_under8": 229,
+            "10_to14": 118,
+            "12_to14": 82,
+            "over14": 0,
+            "mean_hours": 8.108035714285714
+          },
+          "db": {
+            "shifts": 424,
+            "courier_hours": 4457.0,
+            "under4": 21,
+            "up_to1": 1,
+            "4_to_under8": 74,
+            "10_to14": 240,
+            "12_to14": 195,
+            "over14": 36,
+            "mean_hours": 10.511792452830187
+          },
+          "coverage": {
+            "planned_hours": 4540.5,
+            "db_hours": 4457.0,
+            "kept_hours": 3722.0,
+            "removed_hours": 818.5,
+            "added_hours": 735.0,
+            "kept_percent": 81.97335095253827,
+            "changed_minute_cells": 70680
+          }
+        }
+      }
+    }
+  ]
+}
